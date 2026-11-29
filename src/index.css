@@ -19,6 +19,12 @@
   -moz-osx-font-smoothing: grayscale;
 }
 
+/* Hide the stray blinking caret Chromium draws on static content (e.g. when
+   caret browsing / F7 is on in the installed app window). Real text fields and
+   the rich-text editor keep their normal caret. */
+body { caret-color: transparent; }
+input, textarea, select, [contenteditable]:not([contenteditable='false']) { caret-color: auto; }
+
 .font-portal {
   font-family: 'Plus Jakarta Sans', 'Inter', system-ui, -apple-system, BlinkMacSystemFont, sans-serif;
 }
