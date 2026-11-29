@@ -5,7 +5,6 @@ import { useFeeRecords } from '../hooks/useFeeRecords';
 import { useFeeOverrides } from '../hooks/useFeeOverrides';
 import { useRefundRecords } from '../hooks/useRefundRecords';
 import { getFeeStructuresByAcademicYear, peekFeeStructures } from '../services/feeStructureService';
-import { isFeeNettingRefund } from '../services/refundService';
 import { FeeStructureView } from './FeeStructureView';
 import { fs, THEAD, THEAD_DARK, TFOOT, BTN_GRAY, BTN_PRIMARY, ReportCard, TEAL_INK, HAIRLINE, Chip, ExportBar, ClearButton, StatChipRow, SegmentedToggle, SearchBox, FilterPanel } from '../components/feeReports/feeReportUi';
 import { FilterDropdown } from '../components/common/FilterDropdown';
@@ -14,8 +13,9 @@ import { PageSpinner } from '../components/common/PageSpinner';
 import type { jsPDF as JsPDFDoc } from 'jspdf';
 import { loadXlsx, loadPdf } from '../utils/lazyLibs';
 import { buildDatewiseHeadwise } from '../utils/feeReportData';
+import { buildStudentFeeRows } from '../utils/studentFeeRows';
 import type { StudentFeeRow, DatewiseHeadwiseEntry } from '../utils/feeReportData';
-import { isConfirmedActive, isDiscontinued } from '../utils/studentStatus';
+import { isConfirmedActive } from '../utils/studentStatus';
 import { isWPStudent } from '../utils/wpStudent';
 import {
   STUDENT_GROUPS, STUDENT_GROUP_LABEL, aidedSubtotals, buildPriorDues, computeFeeStats, courseYearBreakdown, emptyFeeStats,
@@ -8712,141 +8712,20 @@ export function FeeReportsPage() {
   // Live + cache-first, so a revisit never waits on the network.
   const { refunds: refunds } = useRefundRecords(academicYear);
 
-  const refundedByStudent = useMemo(() => {
-    const map = new Map<string, number>();
-    for (const r of refunds.filter(isFeeNettingRefund)) map.set(r.studentId, (map.get(r.studentId) ?? 0) + r.refundAmount);
-    return map;
-  }, [refunds]);
-
   // Map: studentId → override (for O(1) lookup per student)
   const overrideByStudent = useMemo(
     () => new Map(feeOverrides.map((o) => [o.studentId, o])),
     [feeOverrides],
   );
 
-  // ── Allotted maps (split SMP / SVK) ──────────────────────────────────────
-  // smpAllottedNoFineByKey: SMP total excluding fine (fine is dynamic per student)
-  // structureFineByKey: the static fine from the fee structure
-  const { smpAllottedNoFineByKey, structureFineByKey, svkAllottedByKey, svkBaseAllottedByKey, additionalAllottedByKey } = useMemo(() => {
-    const smpNoFineMap = new Map<string, number>();
-    const fineMap      = new Map<string, number>();
-    const svkMap       = new Map<string, number>();
-    const svkBaseMap   = new Map<string, number>();
-    const additionalMap = new Map<string, number>();
-    for (const s of feeStructures) {
-      const key = `${s.course}__${s.year}__${s.admType}__${s.admCat}`;
-      const additionalSum = s.additionalHeads.reduce((t, h) => t + h.amount, 0);
-      smpNoFineMap.set(key, SMP_FEE_HEADS.reduce((t, { key: k }) => t + (k === 'fine' ? 0 : s.smp[k]), 0));
-      fineMap.set(key, s.smp.fine);
-      svkMap.set(key, s.svk + additionalSum);
-      svkBaseMap.set(key, s.svk);
-      additionalMap.set(key, additionalSum);
-    }
-    return {
-      smpAllottedNoFineByKey: smpNoFineMap, structureFineByKey: fineMap, svkAllottedByKey: svkMap,
-      svkBaseAllottedByKey: svkBaseMap, additionalAllottedByKey: additionalMap,
-    };
-  }, [feeStructures]);
-
-  // ── Paid maps (split SMP / SVK) + fine paid per student ──────────────────
-  const { smpPaidByStudent, svkPaidByStudent, svkBasePaidByStudent, additionalPaidByStudent, finePaidByStudent } = useMemo(() => {
-    const smpMap        = new Map<string, number>();
-    const svkMap        = new Map<string, number>();
-    const svkBaseMap    = new Map<string, number>();
-    const additionalMap = new Map<string, number>();
-    const fineMap       = new Map<string, number>();
-    for (const r of feeRecords) {
-      const smpTotal = SMP_FEE_HEADS.reduce((t, { key }) => t + r.smp[key], 0);
-      const addlTotal = r.additionalPaid.reduce((t, h) => t + h.amount, 0);
-      const svkTotal = r.svk + addlTotal;
-      smpMap.set(r.studentId,        (smpMap.get(r.studentId)        ?? 0) + smpTotal);
-      svkMap.set(r.studentId,        (svkMap.get(r.studentId)        ?? 0) + svkTotal);
-      svkBaseMap.set(r.studentId,    (svkBaseMap.get(r.studentId)    ?? 0) + r.svk);
-      additionalMap.set(r.studentId, (additionalMap.get(r.studentId) ?? 0) + addlTotal);
-      fineMap.set(r.studentId, (fineMap.get(r.studentId) ?? 0) + r.smp.fine);
-    }
-    return {
-      smpPaidByStudent: smpMap, svkPaidByStudent: svkMap,
-      svkBasePaidByStudent: svkBaseMap, additionalPaidByStudent: additionalMap, finePaidByStudent: fineMap,
-    };
-  }, [feeRecords]);
-
-  // ── All students as fee rows ──────────────────────────────────────────────
-  // Override takes precedence over structure per student.
-  // Fine allotted: max(base fine, total fine paid) so fine payments never produce negative balance.
+  // ── All students as fee rows (shared with the Fee Register — utils/studentFeeRows) ──
   // Only CONFIRMED students appear in student-based tabs (Statistics, Fee List, Dues, Course & Year, Consolidated).
   // Cancelled students with paid fees still appear in receipt-based tabs (Daily Collections, Datewise Headwise, Bank Remittance)
   // because those tabs consume raw feeRecords directly, not this list.
-  const { allStudentRows, discontinuedEntries } = useMemo(() => {
-    // netRefunds=false keeps paid amounts gross (used for discontinued students, whose refunds
-    // are reported separately as Refunded / Retained).
-    const toRow = (s: Student, netRefunds: boolean): StudentFeeRow => {
-      const override = overrideByStudent.get(s.id);
-      const key      = `${s.course}__${s.year}__${s.admType}__${s.admCat}`;
-      const finePaid = finePaidByStudent.get(s.id) ?? 0;
-
-      let smpAllotted: number | null;
-      let svkAllotted: number | null;
-      let svkBaseAllotted: number | null;
-      let additionalAllotted: number | null;
-
-      if (override) {
-        // Per-student override: sum all SMP heads (fine uses effective logic)
-        const baseFine  = override.smp.fine;
-        const effFine   = Math.max(baseFine, finePaid);
-        const smpNoFine = SMP_FEE_HEADS.reduce((t, { key: k }) => t + (k === 'fine' ? 0 : override.smp[k]), 0);
-        smpAllotted = smpNoFine + effFine;
-        additionalAllotted = override.additionalHeads.reduce((t, h) => t + h.amount, 0);
-        svkBaseAllotted = override.svk;
-        svkAllotted = svkBaseAllotted + additionalAllotted;
-      } else {
-        const smpNoFine  = smpAllottedNoFineByKey.has(key) ? smpAllottedNoFineByKey.get(key)! : null;
-        const structFine = structureFineByKey.get(key) ?? 0;
-        const effFine    = Math.max(structFine, finePaid);
-        smpAllotted = smpNoFine !== null ? smpNoFine + effFine : null;
-        svkAllotted = svkAllottedByKey.has(key) ? svkAllottedByKey.get(key)! : null;
-        svkBaseAllotted = svkBaseAllottedByKey.has(key) ? svkBaseAllottedByKey.get(key)! : null;
-        additionalAllotted = additionalAllottedByKey.has(key) ? additionalAllottedByKey.get(key)! : null;
-      }
-
-      const allotted   = smpAllotted !== null ? (smpAllotted + (svkAllotted ?? 0)) : null;
-      // SNQ refunds are netted against SMP paid: after a GM→SNQ concession refund the
-      // student's net paid matches the SNQ allotted, so due is exactly 0 and Paid totals
-      // aren't inflated by amounts already returned to the student.
-      const refunded   = netRefunds ? (refundedByStudent.get(s.id) ?? 0) : 0;
-      const smpPaid    = Math.max(0, (smpPaidByStudent.get(s.id) ?? 0) - refunded);
-      const svkPaid    = svkPaidByStudent.get(s.id) ?? 0;
-      const svkBasePaid = svkBasePaidByStudent.get(s.id) ?? 0;
-      const additionalPaidAmt = additionalPaidByStudent.get(s.id) ?? 0;
-      const paid       = smpPaid + svkPaid;
-      // Balances still clamped at 0 as a safety net: a student who paid more than currently
-      // allotted (e.g. a concession granted but not yet refunded) is fully settled, not
-      // "negative due" — and must never subtract from the cohort's total balance.
-      const smpBalance = smpAllotted !== null ? Math.max(0, smpAllotted - smpPaid) : null;
-      const svkBalance = svkAllotted !== null ? Math.max(0, svkAllotted - svkPaid) : null;
-      const balance    = allotted    !== null ? Math.max(0, allotted    - paid)    : null;
-      const svkBaseBalance    = svkBaseAllotted    !== null ? Math.max(0, svkBaseAllotted    - svkBasePaid)       : null;
-      const additionalBalance = additionalAllotted !== null ? Math.max(0, additionalAllotted - additionalPaidAmt) : null;
-      return {
-        student: s, smpAllotted, svkAllotted, allotted, smpPaid, svkPaid, paid, smpBalance, svkBalance, balance,
-        svkBaseAllotted, additionalAllotted,
-        svkBasePaid, additionalPaid: additionalPaidAmt, svkBaseBalance, additionalBalance,
-      };
-    };
-    return {
-      allStudentRows: allStudents.filter((s) => s.admissionStatus?.trim() === 'CONFIRMED').map((s) => toRow(s, true)),
-      // Confirmed students who later left — shown only in Statistics › Discontinued; never part of dues.
-      // Seats cancelled before joining (no flag, no fee paid) are left out.
-      discontinuedEntries: allStudents
-        .filter((s) => s.admissionStatus?.trim() === 'CANCELLED')
-        .map((s): DiscontinuedEntry => ({ row: toRow(s, false), refunded: refundedByStudent.get(s.id) ?? 0 }))
-        .filter((e) => isDiscontinued(e.row.student, e.row.paid)),
-    };
-  }, [
-    allStudents, overrideByStudent, smpAllottedNoFineByKey, structureFineByKey, svkAllottedByKey,
-    svkBaseAllottedByKey, additionalAllottedByKey, smpPaidByStudent, svkPaidByStudent,
-    svkBasePaidByStudent, additionalPaidByStudent, finePaidByStudent, refundedByStudent,
-  ]);
+  const { allStudentRows, discontinuedEntries } = useMemo(
+    () => buildStudentFeeRows({ students: allStudents, feeRecords, feeStructures, overrides: feeOverrides, refunds }),
+    [allStudents, feeRecords, feeStructures, feeOverrides, refunds],
+  );
 
   // ── Stats for chips ───────────────────────────────────────────────────────
   const stats = useMemo(() => {

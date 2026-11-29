@@ -1,6 +1,9 @@
 import { useState, useMemo, useEffect, useLayoutEffect, useRef, useCallback } from 'react';
 import { useSettings } from '../hooks/useSettings';
 import { useFeeRecords } from '../hooks/useFeeRecords';
+import { useStudentFeeRows } from '../hooks/useStudentFeeRows';
+import type { StudentFeeRow } from '../utils/feeReportData';
+import { MultiSelectFilterDropdown } from '../components/common/MultiSelectFilterDropdown';
 import { deleteFeeRecord } from '../services/feeRecordService';
 import { FeeEditModal } from '../components/fee/FeeEditModal';
 import { FeeHistoryModal } from '../components/fee/FeeHistoryModal';
@@ -53,7 +56,7 @@ const PILL_W = { course: 34, year: 30, admType: 70, admCat: 56, mode: 52 };
 // below the header, as on Collect Fee) and columns never shift.
 const COL_W = {
   idx: 44, name: 220, father: 220, year: 64, course: 72, reg: 112, cat: 76, admType: 100,
-  date: 96, smpRpt: 80, svkRpt: 84, mode: 80, remarks: 140, due: 92, head: 72, subTotal: 92, total: 108,
+  date: 96, smpRpt: 80, svkRpt: 84, mode: 80, remarks: 140, balance: 96, due: 92, head: 72, subTotal: 92, total: 108,
 };
 
 const TH =
@@ -126,6 +129,62 @@ function calcTotal(record: FeeRecord): number {
   return calcSMPTotal(record) + calcSVKTotal(record);
 }
 
+// ── Collection type / paid status ───────────────────────────────────────────
+/** What a receipt was: a student's first payment of the year, a later due
+ *  collection, or a previous academic year's dues collected in this FY. */
+type CollectionType = 'FIRST' | 'DUE' | 'PY';
+const COLLECTION_TYPE_LABEL: Record<CollectionType, string> = { FIRST: 'First payment', DUE: 'Due collection', PY: 'Previous-year dues' };
+const COLLECTION_TYPE_COLOR: Record<CollectionType, string> = { FIRST: '#0FA968', DUE: ACTION_COLOR_DUES, PY: TEAL };
+type CollectionFilter = CollectionType | 'DISCONTINUED';
+
+function classifyRecord(r: FeeRecord, selectedYear: string, dueFeeIds: Set<string>): CollectionType {
+  if (r.academicYear !== selectedYear) return 'PY';
+  return (r.isDueFee ?? dueFeeIds.has(r.id)) ? 'DUE' : 'FIRST';
+}
+
+/** Student's fee standing for the year (current-year receipts only). */
+type PaidStatus = 'FULL' | 'PARTIAL' | 'OVERPAID' | 'NO_STRUCTURE';
+const PAID_STATUS_LABEL: Record<PaidStatus, string> = {
+  FULL: 'Fully paid', PARTIAL: 'Balance pending', OVERPAID: 'Paid over allotted', NO_STRUCTURE: 'No fee structure',
+};
+function paidStatusOf(row: StudentFeeRow): PaidStatus {
+  if (row.allotted === null) return 'NO_STRUCTURE';
+  if (row.paid > row.allotted) return 'OVERPAID';
+  return (row.balance ?? 0) > 0 ? 'PARTIAL' : 'FULL';
+}
+
+type ContainsFilter = 'SVK' | 'ADDL' | 'FINE' | 'REMARKS';
+const CONTAINS_LABEL: Record<ContainsFilter, string> = { SVK: 'Has SVK fee', ADDL: 'Has Additional fee', FINE: 'Has Fine', REMARKS: 'Has Remarks' };
+function recordContains(r: FeeRecord, c: ContainsFilter): boolean {
+  switch (c) {
+    case 'SVK':     return r.svk > 0;
+    case 'ADDL':    return r.additionalPaid.some((h) => h.amount > 0);
+    case 'FINE':    return r.smp.fine > 0;
+    case 'REMARKS': return !!r.remarks?.trim();
+  }
+}
+
+// ── Date range presets (local dates, yyyy-mm-dd) ────────────────────────────
+type RangePreset = 'TODAY' | 'YESTERDAY' | 'WEEK' | 'MONTH' | 'LAST_MONTH' | 'FY';
+const RANGE_PRESET_LABEL: Record<RangePreset, string> = {
+  TODAY: 'Today', YESTERDAY: 'Yesterday', WEEK: 'This week', MONTH: 'This month', LAST_MONTH: 'Last month', FY: 'Whole year',
+};
+const dayKey = (d: Date) => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+function presetRange(p: RangePreset): { from: string; to: string } {
+  const now = new Date();
+  const y = now.getFullYear(), m = now.getMonth(), d = now.getDate();
+  switch (p) {
+    case 'TODAY':      return { from: dayKey(now), to: dayKey(now) };
+    case 'YESTERDAY':  { const k = dayKey(new Date(y, m, d - 1)); return { from: k, to: k }; }
+    case 'WEEK':       { const dow = (now.getDay() + 6) % 7; return { from: dayKey(new Date(y, m, d - dow)), to: dayKey(now) }; }
+    case 'MONTH':      return { from: dayKey(new Date(y, m, 1)), to: dayKey(now) };
+    case 'LAST_MONTH': return { from: dayKey(new Date(y, m - 1, 1)), to: dayKey(new Date(y, m, 0)) };
+    case 'FY':         return { from: '', to: '' };
+  }
+}
+
+const inr = (n: number) => `₹${n.toLocaleString('en-IN')}`;
+
 function formatDate(iso: string): string {
   if (!iso) return '—';
   const d = new Date(iso);
@@ -155,11 +214,11 @@ function sortRecords(records: FeeRecord[]): FeeRecord[] {
   });
 }
 
-async function exportRegisterExcel(records: FeeRecord[], additionalHeadLabels: string[], academicYear: string, dueFeeIds: Set<string>): Promise<void> {
+async function exportRegisterExcel(records: FeeRecord[], additionalHeadLabels: string[], academicYear: string, dueFeeIds: Set<string>, filtersLine: string): Promise<void> {
   const smpHeaders = SMP_FEE_HEADS.map(({ label }) => label);
   const headers = [
     '#', 'Name', 'Father Name', 'Year', 'Course', 'Reg No',
-    'Adm Cat', 'Adm Type', 'Date', 'SMP Rpt', 'SVK Rpt', 'Mode', 'Remarks', 'Due Fee',
+    'Adm Cat', 'Adm Type', 'Date', 'SMP Rpt', 'SVK Rpt', 'Mode', 'Remarks', 'Due Fee', 'Type',
     ...smpHeaders, 'SMP Total',
     'SVK', ...additionalHeadLabels, 'SVK Total',
     'Grand Total',
@@ -183,6 +242,7 @@ async function exportRegisterExcel(records: FeeRecord[], additionalHeadLabels: s
       r.paymentMode,
       r.remarks || '',
       (r.isDueFee ?? (dueFeeIds.has(r.id) || r.academicYear !== academicYear)) ? 'Due Fee' : '',
+      COLLECTION_TYPE_LABEL[classifyRecord(r, academicYear, dueFeeIds)],
       ...(SMP_FEE_HEADS as { key: SMPFeeHead }[]).map(({ key }) => r.smp[key] || 0),
       smpTotal,
       r.svk || 0,
@@ -193,7 +253,7 @@ async function exportRegisterExcel(records: FeeRecord[], additionalHeadLabels: s
   });
 
   const XLSX = await import('xlsx');
-  const ws = XLSX.utils.aoa_to_sheet([headers, ...dataRows]);
+  const ws = XLSX.utils.aoa_to_sheet([[`Filters: ${filtersLine || 'None'}`], [], headers, ...dataRows]);
   const wb = XLSX.utils.book_new();
   XLSX.utils.book_append_sheet(wb, ws, 'Fee Register');
   XLSX.writeFile(wb, `Fee_Register_${academicYear}.xlsx`);
@@ -302,11 +362,20 @@ export function FeeRegister() {
   const { settings, loading: settingsLoading } = useSettings();
   const [selectedYear, setSelectedYear] = useState<AcademicYear | ''>('');
   const [aidedFilter, setAidedFilter] = useState<'AIDED' | 'UNAIDED' | ''>('');
-  const [courseFilter, setCourseFilter] = useState<Course | ''>('');
-  const [yearFilter, setYearFilter] = useState<Year | ''>('');
-  const [admTypeFilter, setAdmTypeFilter] = useState<AdmType | ''>('');
-  const [admCatFilter, setAdmCatFilter] = useState<AdmCat | ''>('');
+  const [courseFilter, setCourseFilter] = useState<Course[]>([]);
+  const [yearFilter, setYearFilter] = useState<Year[]>([]);
+  const [admTypeFilter, setAdmTypeFilter] = useState<AdmType[]>([]);
+  const [admCatFilter, setAdmCatFilter] = useState<AdmCat[]>([]);
   const [paymentModeFilter, setPaymentModeFilter] = useState<PaymentMode | ''>('');
+  const [collectionFilter, setCollectionFilter] = useState<CollectionFilter | ''>('');
+  const [paidStatusFilter, setPaidStatusFilter] = useState<PaidStatus | ''>('');
+  const [containsFilter, setContainsFilter] = useState<ContainsFilter | ''>('');
+  const [amountMin, setAmountMin] = useState('');
+  const [amountMax, setAmountMax] = useState('');
+  // Date: 'day' = single-day stepper (pickedDate), 'range' = From-To (empty = open end).
+  const [dateMode, setDateMode] = useState<'day' | 'range'>('day');
+  const [rangeFrom, setRangeFrom] = useState('');
+  const [rangeTo, setRangeTo] = useState('');
   // null = follow the latest date that has records (moves to today as soon as a
   // collection lands); '' = All dates; 'YYYY-MM-DD' = a date the user picked.
   const [pickedDate, setPickedDate] = useState<string | null>(null);
@@ -326,6 +395,7 @@ export function FeeRegister() {
   const [showRemarks, setShowRemarks] = useState(false);
   const [showSMPDetails, setShowSMPDetails] = useState(false);
   const [showSVKDetails, setShowSVKDetails] = useState(false);
+  const [showBalance, setShowBalance] = useState(false);
 
   // Filter panel collapse
   const [showFilters, setShowFilters] = useState(false);
@@ -451,17 +521,49 @@ export function FeeRegister() {
     return ids;
   }, [sortedRecords]);
 
+  // Per-student allotted/paid/balance (same maths as Fee Reports). Shared cache-first
+  // listeners; the page never waits on it — paid-status bits fill in when ready.
+  const { rows: feeRows, discontinuedEntries, loading: feeRowsLoading } = useStudentFeeRows((selectedYear || null) as AcademicYear | null);
+  const rowByStudent = useMemo(() => {
+    const m = new Map<string, StudentFeeRow>();
+    for (const r of feeRows) m.set(r.student.id, r);
+    for (const e of discontinuedEntries) m.set(e.row.student.id, e.row);
+    return m;
+  }, [feeRows, discontinuedEntries]);
+  const discontinuedIds = useMemo(() => new Set(discontinuedEntries.map((e) => e.row.student.id)), [discontinuedEntries]);
+  const typeOf = useCallback((r: FeeRecord) => classifyRecord(r, selectedYear, dueFeeIds), [selectedYear, dueFeeIds]);
+  /** Paid status only for current-year receipts; null = n/a (PY receipt or not loaded). */
+  const paidStatusOfRecord = useCallback((r: FeeRecord): PaidStatus | null => {
+    if (r.academicYear !== selectedYear) return null;
+    const row = rowByStudent.get(r.studentId);
+    return row ? paidStatusOf(row) : null;
+  }, [selectedYear, rowByStudent]);
+
   // Apply filters
   const filteredRecords = useMemo(() => {
     let result = sortedRecords;
     if (aidedFilter === 'AIDED')    result = result.filter((r) => (AIDED_COURSES as Course[]).includes(r.course));
     if (aidedFilter === 'UNAIDED')  result = result.filter((r) => (UNAIDED_COURSES as Course[]).includes(r.course));
-    if (courseFilter)       result = result.filter((r) => r.course       === courseFilter);
-    if (yearFilter)         result = result.filter((r) => r.year         === yearFilter);
-    if (admTypeFilter)      result = result.filter((r) => r.admType      === admTypeFilter);
-    if (admCatFilter)       result = result.filter((r) => r.admCat       === admCatFilter);
+    if (courseFilter.length)  result = result.filter((r) => courseFilter.includes(r.course));
+    if (yearFilter.length)    result = result.filter((r) => yearFilter.includes(r.year));
+    if (admTypeFilter.length) result = result.filter((r) => admTypeFilter.includes(r.admType));
+    if (admCatFilter.length)  result = result.filter((r) => admCatFilter.includes(r.admCat));
     if (paymentModeFilter)  result = result.filter((r) => r.paymentMode  === paymentModeFilter);
-    if (dateFilter && !debouncedSearch) result = result.filter((r) => r.date.slice(0, 10) === dateFilter);
+    if (collectionFilter === 'DISCONTINUED') result = result.filter((r) => discontinuedIds.has(r.studentId) && r.academicYear === selectedYear);
+    else if (collectionFilter) result = result.filter((r) => typeOf(r) === collectionFilter);
+    if (paidStatusFilter)   result = result.filter((r) => paidStatusOfRecord(r) === paidStatusFilter);
+    if (containsFilter)     result = result.filter((r) => recordContains(r, containsFilter));
+    const min = amountMin ? Number(amountMin) : NaN;
+    const max = amountMax ? Number(amountMax) : NaN;
+    if (!isNaN(min)) result = result.filter((r) => calcTotal(r) >= min);
+    if (!isNaN(max)) result = result.filter((r) => calcTotal(r) <= max);
+    if (!debouncedSearch) {
+      if (dateMode === 'day' && dateFilter) result = result.filter((r) => r.date.slice(0, 10) === dateFilter);
+      if (dateMode === 'range') {
+        if (rangeFrom) result = result.filter((r) => r.date.slice(0, 10) >= rangeFrom);
+        if (rangeTo)   result = result.filter((r) => r.date.slice(0, 10) <= rangeTo);
+      }
+    }
     if (debouncedSearch) {
       const raw = debouncedSearch.trim();
       const q = raw.toUpperCase();
@@ -475,7 +577,9 @@ export function FeeRegister() {
       );
     }
     return result;
-  }, [sortedRecords, aidedFilter, courseFilter, yearFilter, admTypeFilter, admCatFilter, paymentModeFilter, dateFilter, debouncedSearch]);
+  }, [sortedRecords, aidedFilter, courseFilter, yearFilter, admTypeFilter, admCatFilter, paymentModeFilter, collectionFilter,
+      discontinuedIds, selectedYear, typeOf, paidStatusFilter, paidStatusOfRecord, containsFilter, amountMin, amountMax,
+      dateMode, dateFilter, rangeFrom, rangeTo, debouncedSearch]);
 
   // Reset visible window whenever filters change
   useEffect(() => {
@@ -489,18 +593,46 @@ export function FeeRegister() {
 
   const hasMore = visibleCount < filteredRecords.length;
 
-  const hasActiveFilters = !!searchTerm || !!aidedFilter || !!courseFilter || !!yearFilter || !!admTypeFilter || !!admCatFilter || !!paymentModeFilter || pickedDate !== null;
+  const rangeActive = dateMode === 'range' && (!!rangeFrom || !!rangeTo);
+  const hasActiveFilters = !!searchTerm || !!aidedFilter || courseFilter.length > 0 || yearFilter.length > 0 || admTypeFilter.length > 0
+    || admCatFilter.length > 0 || !!paymentModeFilter || !!collectionFilter || !!paidStatusFilter || !!containsFilter
+    || !!amountMin || !!amountMax || (dateMode === 'day' && pickedDate !== null) || rangeActive;
 
   function clearFilters() {
     setSearchTerm('');
     setAidedFilter('');
-    setCourseFilter('');
-    setYearFilter('');
-    setAdmTypeFilter('');
-    setAdmCatFilter('');
+    setCourseFilter([]);
+    setYearFilter([]);
+    setAdmTypeFilter([]);
+    setAdmCatFilter([]);
     setPaymentModeFilter('');
+    setCollectionFilter('');
+    setPaidStatusFilter('');
+    setContainsFilter('');
+    setAmountMin('');
+    setAmountMax('');
     setPickedDate(null);
+    setDateMode('day');
+    setRangeFrom('');
+    setRangeTo('');
   }
+
+  // Human-readable list of active filters (Excel "Filters:" line).
+  const filtersLine = [
+    debouncedSearch && `Search "${debouncedSearch}"`,
+    !debouncedSearch && dateMode === 'day' && dateFilter && `Date ${formatDate(dateFilter)}`,
+    !debouncedSearch && dateMode === 'range' && (rangeFrom || rangeTo) && `Dates ${rangeFrom ? formatDate(rangeFrom) : 'start'} to ${rangeTo ? formatDate(rangeTo) : 'end'}`,
+    aidedFilter && (aidedFilter === 'AIDED' ? 'Aided' : 'Unaided'),
+    courseFilter.length > 0 && `Course ${courseFilter.join('/')}`,
+    yearFilter.length > 0 && `Year ${yearFilter.join('/')}`,
+    admTypeFilter.length > 0 && `Adm Type ${admTypeFilter.join('/')}`,
+    admCatFilter.length > 0 && `Adm Cat ${admCatFilter.join('/')}`,
+    paymentModeFilter && `Mode ${paymentModeFilter}`,
+    collectionFilter && (collectionFilter === 'DISCONTINUED' ? 'Discontinued students' : COLLECTION_TYPE_LABEL[collectionFilter]),
+    paidStatusFilter && PAID_STATUS_LABEL[paidStatusFilter],
+    containsFilter && CONTAINS_LABEL[containsFilter],
+    (amountMin || amountMax) && `Amount ${amountMin || '0'} to ${amountMax || 'any'}`,
+  ].filter(Boolean).join(' · ');
 
   async function handleDelete() {
     if (!deleteTarget) return;
@@ -539,6 +671,30 @@ export function FeeRegister() {
     return { smp, svk, additional, grandTotal };
   }, [filteredRecords]);
 
+  // Summary strip: by collection type, cash vs UPI (split-aware), SMP / SVK / Additional.
+  const summary = useMemo(() => {
+    const byType: Record<CollectionType, { count: number; amount: number }> = {
+      FIRST: { count: 0, amount: 0 }, DUE: { count: 0, amount: 0 }, PY: { count: 0, amount: 0 },
+    };
+    const disc = { count: 0, amount: 0 };
+    let cash = 0, upi = 0, smpAmt = 0, svkAmt = 0, addlAmt = 0;
+    const studentIds = new Set<string>();
+    for (const r of filteredRecords) {
+      const total = calcTotal(r);
+      const t = byType[typeOf(r)];
+      t.count++; t.amount += total;
+      if (r.academicYear === selectedYear && discontinuedIds.has(r.studentId)) { disc.count++; disc.amount += total; }
+      const split = receiptAccountSplit(r);
+      cash += split.SBI.cash + split.SVK.cash;
+      upi  += split.SBI.upi  + split.SVK.upi;
+      smpAmt += calcSMPTotal(r);
+      svkAmt += r.svk;
+      addlAmt += r.additionalPaid.reduce((a, h) => a + h.amount, 0);
+      studentIds.add(r.studentId);
+    }
+    return { byType, disc, cash, upi, smpAmt, svkAmt, addlAmt, students: studentIds.size };
+  }, [filteredRecords, typeOf, selectedYear, discontinuedIds]);
+
 
   const isLoading = settingsLoading || !selectedYear || recordsLoading;
   const hasTable = !isLoading && filteredRecords.length > 0;
@@ -564,7 +720,7 @@ export function FeeRegister() {
 
   if (isLoading) return <LoadingGate />;
 
-  const infoCols = 11 + (showFatherName ? 1 : 0) + (showSVKRpt ? 1 : 0) + (showRemarks ? 1 : 0);
+  const infoCols = 11 + (showFatherName ? 1 : 0) + (showSVKRpt ? 1 : 0) + (showRemarks ? 1 : 0) + (showBalance ? 1 : 0);
 
   const colWidths: number[] = [
     COL_W.idx, COL_W.name,
@@ -573,6 +729,7 @@ export function FeeRegister() {
     ...(showSVKRpt ? [COL_W.svkRpt] : []),
     COL_W.mode,
     ...(showRemarks ? [COL_W.remarks] : []),
+    ...(showBalance ? [COL_W.balance] : []),
     COL_W.due,
     ...(showSMPDetails ? SMP_FEE_HEADS.map(() => COL_W.head) : []),
     COL_W.subTotal,
@@ -629,7 +786,7 @@ export function FeeRegister() {
               </div>
               <div className="flex-1" />
               <button
-                onClick={() => exportRegisterExcel(filteredRecords, additionalHeadLabels, selectedYear, dueFeeIds)}
+                onClick={() => exportRegisterExcel(filteredRecords, additionalHeadLabels, selectedYear, dueFeeIds, filtersLine)}
                 disabled={filteredRecords.length === 0}
                 className={OUTLINE_PILL_BTN}
               >
@@ -673,13 +830,61 @@ export function FeeRegister() {
             )}
           </div>
 
-          {debouncedSearch && dateFilter && (
+          {debouncedSearch && (dateMode === 'day' ? !!dateFilter : rangeActive) && (
             <span className="shrink-0 rounded-full bg-[#EAF5F5] text-[#0B6567] text-[10px] font-medium px-2.5 py-1 border border-[#0F8B8D]/25 whitespace-nowrap">
               Searching all dates
             </span>
           )}
 
-          {/* Date navigator — prev/next arrows walk chronologically through dates with records */}
+          {/* Day / Range switch */}
+          <div className={`shrink-0 inline-flex rounded-full border border-[#0F8B8D]/35 bg-white p-0.5 ${debouncedSearch ? 'opacity-40 pointer-events-none' : ''}`}>
+            {(['day', 'range'] as const).map((m) => (
+              <button
+                key={m}
+                type="button"
+                onClick={() => setDateMode(m)}
+                className={`rounded-full px-2.5 py-[3px] text-[11px] font-medium transition-colors cursor-pointer ${
+                  dateMode === m ? 'bg-[#0F8B8D] text-white' : 'text-[#0B6567] hover:bg-[#EFF8F8]'
+                }`}
+                title={m === 'day' ? 'One day at a time' : 'A range of dates'}
+              >
+                {m === 'day' ? 'Day' : 'Range'}
+              </button>
+            ))}
+          </div>
+
+          {dateMode === 'range' ? (
+            <div
+              className={`flex items-center gap-1.5 shrink-0 ${debouncedSearch ? 'opacity-40 pointer-events-none' : ''}`}
+              title={debouncedSearch ? 'Clear search to use the date range' : undefined}
+            >
+              <input
+                type="date"
+                value={rangeFrom}
+                max={rangeTo || undefined}
+                onChange={(e) => setRangeFrom(e.target.value)}
+                aria-label="From date"
+                className="shrink-0 rounded-full border border-[#0F8B8D]/35 bg-white px-3 py-1 text-[12px] font-medium text-[#0B6567] hover:border-[#0F8B8D]/60 focus:outline-none focus:ring-2 focus:ring-[#0F8B8D]/30 focus:border-[#0F8B8D] cursor-pointer transition-colors"
+              />
+              <span className="text-[11px] text-[#8A93A3]">to</span>
+              <input
+                type="date"
+                value={rangeTo}
+                min={rangeFrom || undefined}
+                onChange={(e) => setRangeTo(e.target.value)}
+                aria-label="To date"
+                className="shrink-0 rounded-full border border-[#0F8B8D]/35 bg-white px-3 py-1 text-[12px] font-medium text-[#0B6567] hover:border-[#0F8B8D]/60 focus:outline-none focus:ring-2 focus:ring-[#0F8B8D]/30 focus:border-[#0F8B8D] cursor-pointer transition-colors"
+              />
+              <FilterDropdown<RangePreset>
+                color="teal"
+                value=""
+                onChange={(v) => { if (v) { const r = presetRange(v as RangePreset); setRangeFrom(r.from); setRangeTo(r.to); } }}
+                placeholder="Quick range"
+                options={(Object.keys(RANGE_PRESET_LABEL) as RangePreset[]).map((k) => ({ value: k, label: RANGE_PRESET_LABEL[k] }))}
+              />
+            </div>
+          ) : (
+          /* Date navigator — prev/next arrows walk chronologically through dates with records */
           <div
             className={`flex items-center gap-1.5 shrink-0 ${debouncedSearch ? 'opacity-40 pointer-events-none' : ''}`}
             title={debouncedSearch ? 'Clear search to use the day selector' : undefined}
@@ -719,6 +924,7 @@ export function FeeRegister() {
               title={dateFilter ? 'Show all dates' : 'Jump back to the latest date'}
             >All</button>
           </div>
+          )}
 
           {/* Aided / Unaided filter */}
           <FilterDropdown<'AIDED' | 'UNAIDED'>
@@ -729,6 +935,18 @@ export function FeeRegister() {
             options={[
               { value: 'AIDED', label: 'Aided (CE, ME, EC, CS)' },
               { value: 'UNAIDED', label: 'Unaided (EE)' },
+            ]}
+          />
+
+          {/* Collection type */}
+          <FilterDropdown<CollectionFilter>
+            color="teal"
+            value={collectionFilter}
+            onChange={(v) => setCollectionFilter(v as CollectionFilter | '')}
+            placeholder="All Collections"
+            options={[
+              ...(Object.keys(COLLECTION_TYPE_LABEL) as CollectionType[]).map((k) => ({ value: k, label: COLLECTION_TYPE_LABEL[k] })),
+              { value: 'DISCONTINUED' as const, label: 'Discontinued students' },
             ]}
           />
 
@@ -789,31 +1007,31 @@ export function FeeRegister() {
 
               <span className="w-px h-5 bg-[#CDE6E6] shrink-0 mx-0.5" />
 
-              <FilterDropdown<Course>
-                color="teal"
+              <MultiSelectFilterDropdown<Course>
+                tone="teal"
                 value={courseFilter}
-                onChange={(v) => setCourseFilter(v as Course | '')}
+                onChange={setCourseFilter}
                 placeholder="All Courses"
                 options={COURSES.map((c) => ({ value: c, label: c }))}
               />
-              <FilterDropdown<Year>
-                color="teal"
+              <MultiSelectFilterDropdown<Year>
+                tone="teal"
                 value={yearFilter}
-                onChange={(v) => setYearFilter(v as Year | '')}
+                onChange={setYearFilter}
                 placeholder="All Years"
                 options={YEARS.map((y) => ({ value: y, label: y }))}
               />
-              <FilterDropdown<AdmType>
-                color="teal"
+              <MultiSelectFilterDropdown<AdmType>
+                tone="teal"
                 value={admTypeFilter}
-                onChange={(v) => setAdmTypeFilter(v as AdmType | '')}
+                onChange={setAdmTypeFilter}
                 placeholder="All Adm Types"
                 options={ADM_TYPES.map((t) => ({ value: t, label: t }))}
               />
-              <FilterDropdown<AdmCat>
-                color="teal"
+              <MultiSelectFilterDropdown<AdmCat>
+                tone="teal"
                 value={admCatFilter}
-                onChange={(v) => setAdmCatFilter(v as AdmCat | '')}
+                onChange={setAdmCatFilter}
                 placeholder="All Adm Cats"
                 options={ADM_CATS.map((c) => ({ value: c, label: c }))}
               />
@@ -827,12 +1045,46 @@ export function FeeRegister() {
 
               <span className="w-px h-5 bg-[#CDE6E6] shrink-0 mx-0.5" />
 
+              <FilterDropdown<PaidStatus>
+                color="teal"
+                value={paidStatusFilter}
+                onChange={(v) => setPaidStatusFilter(v as PaidStatus | '')}
+                placeholder={feeRowsLoading ? 'Paid status…' : 'Any Paid Status'}
+                options={(Object.keys(PAID_STATUS_LABEL) as PaidStatus[]).map((k) => ({ value: k, label: PAID_STATUS_LABEL[k] }))}
+              />
+              <FilterDropdown<ContainsFilter>
+                color="teal"
+                value={containsFilter}
+                onChange={(v) => setContainsFilter(v as ContainsFilter | '')}
+                placeholder="Any Heads"
+                options={(Object.keys(CONTAINS_LABEL) as ContainsFilter[]).map((k) => ({ value: k, label: CONTAINS_LABEL[k] }))}
+              />
+              <div className="shrink-0 inline-flex items-center gap-1 rounded-full border border-[#0F8B8D]/35 bg-white pl-2.5 pr-1 py-[3px]" title="Receipt total between">
+                <span className="text-[11px] text-[#8A93A3]">₹</span>
+                <input
+                  type="number" min={0} inputMode="numeric" placeholder="Min" value={amountMin}
+                  onChange={(e) => setAmountMin(e.target.value)}
+                  className="w-16 bg-transparent text-[12px] font-medium text-[#0B6567] placeholder:text-[#0B6567]/45 focus:outline-none [appearance:textfield] [&::-webkit-inner-spin-button]:appearance-none"
+                  aria-label="Minimum receipt total"
+                />
+                <span className="text-[11px] text-[#8A93A3]">–</span>
+                <input
+                  type="number" min={0} inputMode="numeric" placeholder="Max" value={amountMax}
+                  onChange={(e) => setAmountMax(e.target.value)}
+                  className="w-16 bg-transparent text-[12px] font-medium text-[#0B6567] placeholder:text-[#0B6567]/45 focus:outline-none [appearance:textfield] [&::-webkit-inner-spin-button]:appearance-none"
+                  aria-label="Maximum receipt total"
+                />
+              </div>
+
+              <span className="w-px h-5 bg-[#CDE6E6] shrink-0 mx-0.5" />
+
               <span className="text-[9.5px] text-[#8A93A3] font-medium uppercase tracking-[0.6px] select-none shrink-0">Cols</span>
               {(
                 [
                   { label: 'Father Name', active: showFatherName, toggle: () => setShowFatherName((v) => !v) },
                   { label: 'SVK Rpt', active: showSVKRpt, toggle: () => setShowSVKRpt((v) => !v) },
                   { label: 'Remarks', active: showRemarks, toggle: () => setShowRemarks((v) => !v) },
+                  { label: 'Balance', active: showBalance, toggle: () => setShowBalance((v) => !v) },
                   { label: 'Fee Breakdown', active: showSMPDetails, toggle: () => setShowSMPDetails((v) => !v) },
                   { label: 'SVK Details', active: showSVKDetails, toggle: () => setShowSVKDetails((v) => !v) },
                 ] as { label: string; active: boolean; toggle: () => void }[]
@@ -854,7 +1106,61 @@ export function FeeRegister() {
         </div>
       </div>
 
-      {dateFilter && !debouncedSearch && <DayCloseStrip records={dayRecords} date={dateFilter} />}
+      {filteredRecords.length > 0 && (
+        <div className="flex-shrink-0 flex flex-wrap items-center gap-1.5" style={{ animation: 'content-enter 0.22s ease-out' }}>
+          {(Object.keys(COLLECTION_TYPE_LABEL) as CollectionType[]).map((k) => {
+            const t = summary.byType[k];
+            const c = COLLECTION_TYPE_COLOR[k];
+            const active = collectionFilter === k;
+            return (
+              <button
+                key={k}
+                type="button"
+                onClick={() => setCollectionFilter(active ? '' : k)}
+                disabled={t.count === 0 && !active}
+                className="shrink-0 inline-flex items-center gap-1.5 rounded-full border px-2.5 py-1 text-[11.5px] font-medium whitespace-nowrap transition-colors enabled:cursor-pointer disabled:opacity-45"
+                style={active
+                  ? { background: c, borderColor: c, color: '#fff' }
+                  : { background: `${c}12`, borderColor: `${c}55`, color: inkOf(c) }}
+                title={active ? 'Show all collections' : `Show only ${COLLECTION_TYPE_LABEL[k].toLowerCase()}`}
+              >
+                {COLLECTION_TYPE_LABEL[k]}
+                <span className="tabular-nums opacity-80">{t.count}</span>
+                <span className="tabular-nums font-semibold">{inr(t.amount)}</span>
+              </button>
+            );
+          })}
+          {(summary.disc.count > 0 || collectionFilter === 'DISCONTINUED') && (
+            <button
+              type="button"
+              onClick={() => setCollectionFilter(collectionFilter === 'DISCONTINUED' ? '' : 'DISCONTINUED')}
+              className={`shrink-0 inline-flex items-center gap-1.5 rounded-full border px-2.5 py-1 text-[11.5px] font-medium whitespace-nowrap transition-colors cursor-pointer ${
+                collectionFilter === 'DISCONTINUED'
+                  ? 'border-[#B4235A] bg-[#B4235A] text-white'
+                  : 'border-[#B4235A]/40 bg-[#B4235A]/[0.07] text-[#8E1B47]'
+              }`}
+              title="Receipts of students who later discontinued (included in the types above)"
+            >
+              of which Discontinued
+              <span className="tabular-nums opacity-80">{summary.disc.count}</span>
+              <span className="tabular-nums font-semibold">{inr(summary.disc.amount)}</span>
+            </button>
+          )}
+          <span className="w-px h-4 bg-[#CDE6E6] shrink-0 mx-1" />
+          <span className="text-[11.5px] text-[#5B6371] whitespace-nowrap">Cash <span className="font-semibold text-[#0B7A4D] tabular-nums">{inr(summary.cash)}</span></span>
+          <span className="text-[11.5px] text-[#5B6371] whitespace-nowrap">UPI <span className="font-semibold text-[#1D6FD8] tabular-nums">{inr(summary.upi)}</span></span>
+          <span className="w-px h-4 bg-[#CDE6E6] shrink-0 mx-1" />
+          <span className="text-[11.5px] text-[#5B6371] whitespace-nowrap">SMP <span className="font-semibold text-[#0A5F8E] tabular-nums">{inr(summary.smpAmt)}</span></span>
+          <span className="text-[11.5px] text-[#5B6371] whitespace-nowrap">SVK <span className="font-semibold text-[#5B3FB5] tabular-nums">{inr(summary.svkAmt)}</span></span>
+          {summary.addlAmt > 0 && (
+            <span className="text-[11.5px] text-[#5B6371] whitespace-nowrap">Additional <span className="font-semibold text-[#7C3AED] tabular-nums">{inr(summary.addlAmt)}</span></span>
+          )}
+          <span className="w-px h-4 bg-[#CDE6E6] shrink-0 mx-1" />
+          <span className="text-[11.5px] text-[#5B6371] whitespace-nowrap">Students <span className="font-semibold text-[#262B35] tabular-nums">{summary.students}</span></span>
+        </div>
+      )}
+
+      {dateMode === 'day' && dateFilter && !debouncedSearch && <DayCloseStrip records={dayRecords} date={dateFilter} />}
 
       {/* ── Table / empty states ─────────────────────────────────────────── */}
       {!selectedYear ? (
@@ -920,6 +1226,7 @@ export function FeeRegister() {
                 {showSVKRpt && <th className={`${TH} bg-[#E6F3F3]`}>SVK Rpt</th>}
                 <th className={`${TH} bg-[#E6F3F3]`}>Mode</th>
                 {showRemarks && <th className={`${TH} bg-[#E6F3F3]`}>Remarks</th>}
+                {showBalance && <th className={`${TH} !text-right bg-[#E6F3F3]`} title="Student's remaining balance for the year">Balance</th>}
                 <th className={`${TH} !text-center bg-[#E6F3F3] border-r border-[#C7E2E2]`}>Due Fee</th>
 
                 {showSMPDetails && SMP_FEE_HEADS.map(({ key, label }) => (
@@ -991,6 +1298,19 @@ export function FeeRegister() {
                         {record.remarks || <span className="text-[#C4C8D0]">—</span>}
                       </td>
                     )}
+                    {showBalance && (() => {
+                      const row = record.academicYear === selectedYear ? rowByStudent.get(record.studentId) : undefined;
+                      const st = row ? paidStatusOf(row) : null;
+                      return (
+                        <td className="px-3 py-2 text-right text-[11.5px] font-medium whitespace-nowrap tabular-nums" title={row && st ? PAID_STATUS_LABEL[st] : record.academicYear !== selectedYear ? 'Previous-year receipt' : undefined}>
+                          {!row || st === 'NO_STRUCTURE'
+                            ? <span className="text-[#C4C8D0]">—</span>
+                            : st === 'PARTIAL'
+                              ? <span className="text-[#B4235A]">{inr(row.balance ?? 0)}</span>
+                              : <span className="text-[#0B7A4D]">✓ Paid</span>}
+                        </td>
+                      );
+                    })()}
                     <td className="px-3 py-2 text-center whitespace-nowrap border-r border-[#EAF3F3]">
                       {isDue && <LinePill value="Due Fee" color={ACTION_COLOR_DUES} />}
                     </td>
@@ -1034,12 +1354,7 @@ export function FeeRegister() {
               {hasMore && (
                 <tr>
                   <td
-                    colSpan={
-                      11 + (showFatherName ? 1 : 0) + (showSVKRpt ? 1 : 0) + (showRemarks ? 1 : 0) +
-                      (showSMPDetails ? SMP_FEE_HEADS.length : 0) + 1 +
-                      (showSVKDetails ? 1 + additionalHeadLabels.length : 0) + 1 +
-                      1
-                    }
+                    colSpan={colWidths.length}
                     className="px-4 py-3 text-center"
                   >
                     <button
@@ -1064,7 +1379,7 @@ export function FeeRegister() {
                 <td className="px-3 py-2 text-[#0B6567] text-[10px] uppercase tracking-[0.6px] sticky left-0 z-20 bg-[#E6F3F3]" colSpan={2}>
                   Totals · {filteredRecords.length} records
                 </td>
-                <td colSpan={9 + (showFatherName ? 1 : 0) + (showSVKRpt ? 1 : 0) + (showRemarks ? 1 : 0)} className="bg-[#E6F3F3] border-r border-[#C7E2E2]" />
+                <td colSpan={infoCols - 2} className="bg-[#E6F3F3] border-r border-[#C7E2E2]" />
 
                 {showSMPDetails && SMP_FEE_HEADS.map(({ key }) => (
                   <td key={key} className="px-3 py-2 text-right text-[#0A5F8E] whitespace-nowrap tabular-nums text-xs bg-[#E1F0FA]">
