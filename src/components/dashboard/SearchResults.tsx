@@ -5,13 +5,14 @@ import {
 } from '@phosphor-icons/react';
 import type { Student, Gender, Year, AcademicYear } from '../../types';
 import {
-  CARD, pastel, PERI, V, mix, pastelVar, INK, MUTED, FAINT,
+  CARD, pastel, inkOf, PERI, V, mix, pastelVar, INK, MUTED, FAINT,
   MINT, AMBER, CORAL, COURSE_HEX, YEAR_HEX, BOY_HEX, GIRL_HEX, SEARCH_PAGE_SIZE,
 } from './dashTokens';
 import { FileCountBadge } from '../student/FileCountBadge';
 import { studentFileOwnerKey } from '../../services/studentFileService';
 import { isWPStudent } from '../../utils/wpStudent';
 import { STUDENT_DEFAULT_THEME } from '../common/modalTheme';
+import { SECTION_ORDER, type SearchSection, type PulseTone } from '../../utils/searchSections';
 
 // Header due pill colour — matches the profile Fee tab's solid "Due ₹X" pill.
 const DUE_HEX = STUDENT_DEFAULT_THEME.due;
@@ -30,6 +31,11 @@ export interface StudentGroup {
   dob: string;
   gender: Gender;
   records: Student[];
+  /** Set by Dashboard.tsx via classifyGroup(). */
+  section?: SearchSection;
+  pulseId?: string | null;
+  pulseTone?: PulseTone | null;
+  discontinued?: boolean;
 }
 
 export type GroupDue = number | null | 'unavailable';
@@ -55,6 +61,58 @@ const pill = (c: string): CSSProperties => ({ ...pastel(c), borderWidth: 1 });
 // WP fee is tracked as manual counts, not feeRecords, so WP enrollments show this
 // badge in place of fee pills / dues.
 const WP_HEX = '#5B9A2F';
+const PASSED_HEX = '#2F7FD1';
+const TRANSFER_HEX = '#8B5CF6';
+const PENDING_HEX = '#64748B';
+
+const SECTION_META: Record<SearchSection, { label: string; hint: string; hex: string }> = {
+  CURRENT:        { label: 'Current Year',             hint: 'Enrolled in the current academic year',          hex: MINT },
+  NOT_REENROLLED: { label: 'Not Re-enrolled',          hint: 'Last studied 1st / 2nd year in a previous year', hex: AMBER },
+  PASSED_OUT:     { label: 'Passed Out',               hint: 'Completed 3rd year in a previous year',          hex: PASSED_HEX },
+  TRANSFERRED:    { label: 'Transferred Out',          hint: 'Moved to another polytechnic',                   hex: TRANSFER_HEX },
+  PENDING:        { label: 'Pending Admission',        hint: 'Latest admission not yet confirmed (any year)',  hex: PENDING_HEX },
+  CANCELLED:      { label: 'Cancelled / Discontinued', hint: 'Latest admission cancelled',                     hex: CORAL },
+  WP:             { label: 'Working Professional',     hint: 'Evening college (EXTERNAL)',                     hex: WP_HEX },
+};
+const SECTION_CHIP: Record<SearchSection, string> = {
+  CURRENT: 'Current', NOT_REENROLLED: 'Not re-enrolled', PASSED_OUT: 'Passed out',
+  TRANSFERRED: 'Transferred', PENDING: 'Pending', CANCELLED: 'Cancelled', WP: 'WP',
+};
+
+// Card header "Now" chip — label + tooltip per section.
+const NOW_LABEL: Record<SearchSection, string> = {
+  CURRENT: 'Now', NOT_REENROLLED: 'Last', PASSED_OUT: 'Completed',
+  TRANSFERRED: 'Transferred', PENDING: 'Pending', CANCELLED: 'Cancelled', WP: 'Now',
+};
+const NOW_TITLE: Record<SearchSection, string> = {
+  CURRENT: 'Studying now', NOT_REENROLLED: 'Last year of study — not re-enrolled since',
+  PASSED_OUT: 'Final year completed', TRANSFERRED: 'Year in which the student transferred out',
+  PENDING: 'Latest admission — not yet confirmed',
+  CANCELLED: 'Latest admission — cancelled', WP: 'Latest Working Professional enrollment',
+};
+
+function SectionHeader({ section, count, collapsed, onToggle }: {
+  section: SearchSection; count: number; collapsed: boolean; onToggle: () => void;
+}) {
+  const m = SECTION_META[section];
+  return (
+    <button
+      type="button"
+      onClick={onToggle}
+      title={`${m.hint} — click to ${collapsed ? 'show' : 'hide'}`}
+      className="sr-fade w-full flex items-center gap-2 px-1 pt-2 cursor-pointer select-none group/sec focus:outline-none"
+    >
+      <span className="w-2.5 h-2.5 rounded-full shrink-0" style={{ background: m.hex, boxShadow: `0 0 0 3px ${m.hex}26` }} />
+      <span className="text-[12.5px] font-semibold tracking-[0.2px] whitespace-nowrap" style={{ color: inkOf(m.hex) }}>{m.label}</span>
+      <span className="rounded-full border px-1.5 py-[2px] text-[10.5px] font-semibold leading-none tabular-nums" style={pill(m.hex)}>{count}</span>
+      <span className="flex-1 h-px" style={{ background: `${m.hex}40` }} />
+      <span className="shrink-0 flex transition-transform duration-200 opacity-70 group-hover/sec:opacity-100" style={{ color: m.hex, transform: collapsed ? 'rotate(-90deg)' : 'none' }}>
+        <CaretDown size={12} weight="bold" />
+      </span>
+    </button>
+  );
+}
+
 const WP_FEE_TITLE = 'Working Professional — fee tracked separately in WP Fee Distribution';
 
 /** First letters of the first two name words, skipping single-letter initials ("RAVI K M" → "RK"). */
@@ -181,9 +239,12 @@ const ACTION_BTN =
   'inline-flex items-center justify-center gap-1 rounded-full border bg-white h-7 text-[11px] font-medium transition-colors cursor-pointer focus:outline-none focus-visible:ring-2 focus-visible:ring-(--dk-acc)/35';
 
 function EnrollmentRow({
-  s, isFirst, isLast, isCurrent, groupRegNo, isAdmin, feeStatus, due, ctxActive, onView, onEdit, onCollect, onContextMenu,
+  s, isFirst, isLast, isCurrent, pulse, groupHasPulse, groupRegNo, isAdmin, feeStatus, due, ctxActive, onView, onEdit, onCollect, onContextMenu,
 }: {
-  s: Student; isFirst: boolean; isLast: boolean; isCurrent: boolean; groupRegNo: string; isAdmin: boolean;
+  s: Student; isFirst: boolean; isLast: boolean; isCurrent: boolean;
+  /** This row's dot emits waves: 'live' = studying now, 'last' = last year studied. */
+  pulse: PulseTone | null; groupHasPulse: boolean;
+  groupRegNo: string; isAdmin: boolean;
   feeStatus: FeeStatus | null; due: number | undefined; ctxActive: boolean;
   onView: () => void; onEdit: () => void; onCollect: () => void; onContextMenu: (pos: MenuPos) => void;
 }) {
@@ -210,8 +271,16 @@ function EnrollmentRow({
       )}
       <span
         aria-hidden
-        className="absolute left-[13px] top-1/2 -translate-y-1/2 w-[10px] h-[10px] rounded-full border-2 border-white"
-        style={{ background: dot, boxShadow: isLast ? `0 0 0 3px ${dot}2E` : `0 0 0 1px ${dot}40` }}
+        title={pulse === 'live' ? 'Studying now' : pulse === 'last' ? 'Last year of study' : undefined}
+        className={`absolute left-[13px] top-1/2 -translate-y-1/2 w-[10px] h-[10px] rounded-full border-2 border-white ${
+          pulse ? `sr-pulse${pulse === 'last' ? ' sr-pulse-soft' : ''}` : ''}`}
+        style={{
+          background: dot,
+          '--pulse': pulse === 'last' ? AMBER : dot,
+          boxShadow: pulse
+            ? `0 0 0 3px ${pulse === 'last' ? AMBER : dot}38`
+            : isLast && !groupHasPulse ? `0 0 0 3px ${dot}2E` : `0 0 0 1px ${dot}40`,
+        } as CSSProperties}
       />
 
       <span className="text-[12px] font-semibold tabular-nums" style={{ color: INK }}>{s.academicYear}</span>
@@ -304,7 +373,14 @@ function EnrollmentRow({
 }
 
 export interface SearchResultsProps {
+  /** Cards to list (chip filter applied, collapsed sections removed), in section order. */
   groups: StudentGroup[];
+  /** Every matching student — drives chip and section counts. */
+  allGroups: StudentGroup[];
+  sectionFilter: SearchSection | 'ALL';
+  collapsedSections: Set<SearchSection>;
+  onSectionFilter: (f: SearchSection | 'ALL') => void;
+  onToggleSection: (s: SearchSection) => void;
   query: string;
   feeStatus: Map<string, FeeStatus>;
   groupDue: Map<string, GroupDue>;
@@ -331,7 +407,7 @@ export interface SearchResultsProps {
 }
 
 export function SearchResults({
-  groups, query, feeStatus, groupDue, studentDue, feeLoading, isAdmin, currentAcademicYear, nextEnroll,
+  groups, allGroups, sectionFilter, collapsedSections, onSectionFilter, onToggleSection, query, feeStatus, groupDue, studentDue, feeLoading, isAdmin, currentAcademicYear, nextEnroll,
   activeIdx, visibleCount, ctxStudentId,
   onShowMore, onClear, onView, onEdit, onCollect, onReEnroll, onRowContextMenu, fileCounts, onOpenFiles,
 }: SearchResultsProps) {
@@ -357,7 +433,7 @@ export function SearchResults({
     setFlips({ query, keys: new Set() });
   }
 
-  if (groups.length === 0) {
+  if (allGroups.length === 0) {
     return (
       <div className="flex flex-col items-center justify-center py-16 text-center sr-card">
         <span className="w-14 h-14 rounded-full flex items-center justify-center" style={{ background: mix(V.acc, 8), color: V.acc }}>
@@ -378,9 +454,9 @@ export function SearchResults({
     );
   }
 
-  const enrollments = groups.reduce((t, g) => t + g.records.length, 0);
+  const enrollments = allGroups.reduce((t, g) => t + g.records.length, 0);
   let withDues = 0, noDues = 0, other = 0, wp = 0;
-  for (const g of groups) {
+  for (const g of allGroups) {
     if (g.records.every(isWPStudent)) { wp++; continue; }
     const d = groupDue.get(g.key);
     if (typeof d === 'number') { if (d > 0) withDues++; else noDues++; } else other++;
@@ -388,12 +464,26 @@ export function SearchResults({
   const shown = groups.slice(0, visibleCount);
   const remaining = groups.length - shown.length;
 
+  // Section counts (all matches) and which sections the chip filter leaves on screen.
+  const sectionCount = new Map<SearchSection, number>();
+  for (const g of allGroups) { const s = g.section ?? 'NOT_REENROLLED'; sectionCount.set(s, (sectionCount.get(s) ?? 0) + 1); }
+  const presentSections = SECTION_ORDER.filter((s) => sectionCount.has(s));
+  const listedSections = presentSections.filter((s) => sectionFilter === 'ALL' || s === sectionFilter);
+  // Position in `groups` where each listed section starts — a collapsed section's header is
+  // shown only once paging has reached it, so headers never appear out of order.
+  const sectionStart = new Map<SearchSection, number>();
+  {
+    let n = 0;
+    for (const s of listedSections) { sectionStart.set(s, n); if (!collapsedSections.has(s)) n += sectionCount.get(s) ?? 0; }
+  }
+  const byIndex = new Map(groups.map((g, i) => [g.key, i]));
+
   return (
     <div className="space-y-4 pb-4">
       {/* Summary bar */}
       <div className="flex items-center gap-2 flex-wrap px-1">
         <p className="text-[12.5px] font-medium" style={{ color: MUTED }}>
-          <span className="font-semibold tabular-nums" style={{ color: INK }}>{groups.length}</span> student{groups.length !== 1 ? 's' : ''}
+          <span className="font-semibold tabular-nums" style={{ color: INK }}>{allGroups.length}</span> student{allGroups.length !== 1 ? 's' : ''}
           <span className="mx-1.5" style={{ color: FAINT }}>·</span>
           <span className="font-semibold tabular-nums" style={{ color: INK }}>{enrollments}</span> enrollment{enrollments !== 1 ? 's' : ''}
         </p>
@@ -445,7 +535,50 @@ export function SearchResults({
         </div>
       </div>
 
-      {shown.map((group, idx) => {
+      {/* Section filter chips — only when there's more than one kind of result. */}
+      {presentSections.length > 1 && (
+        <div className="flex items-center gap-1.5 flex-wrap px-1 -mt-1">
+          {(['ALL', ...presentSections] as const).map((f) => {
+            const on = sectionFilter === f;
+            const hex = f === 'ALL' ? null : SECTION_META[f].hex;
+            const count = f === 'ALL' ? allGroups.length : sectionCount.get(f) ?? 0;
+            return (
+              <button
+                key={f}
+                type="button"
+                onClick={() => onSectionFilter(on && f !== 'ALL' ? 'ALL' : f)}
+                title={f === 'ALL' ? 'Show every section' : SECTION_META[f].hint}
+                className="inline-flex items-center gap-1.5 h-[26px] rounded-full border px-2.5 text-[11px] font-medium leading-none whitespace-nowrap transition-[filter,background-color] hover:brightness-[0.97] cursor-pointer focus:outline-none focus-visible:ring-2 focus-visible:ring-(--dk-acc)/35"
+                style={
+                  hex
+                    ? on ? { background: hex, borderColor: hex, color: '#fff', boxShadow: `0 2px 8px ${hex}40` } : pill(hex)
+                    : on ? { background: V.acc, borderColor: V.acc, color: '#fff' } : pastelVar()
+                }
+              >
+                {hex && <span className="w-[6px] h-[6px] rounded-full" style={{ background: on ? '#fff' : hex }} />}
+                {f === 'ALL' ? 'All' : SECTION_CHIP[f]}
+                <span className="tabular-nums font-semibold" style={{ opacity: on ? 0.9 : 0.75 }}>{count}</span>
+              </button>
+            );
+          })}
+        </div>
+      )}
+
+      {listedSections.map((section) => {
+        const collapsedSec = collapsedSections.has(section);
+        const cards = collapsedSec ? [] : shown.filter((g) => (g.section ?? 'NOT_REENROLLED') === section);
+        if (!collapsedSec && cards.length === 0) return null;
+        if (collapsedSec && (sectionStart.get(section) ?? 0) > shown.length) return null;
+        return (
+          <div key={section} className="space-y-4">
+            <SectionHeader
+              section={section}
+              count={sectionCount.get(section) ?? 0}
+              collapsed={collapsedSec}
+              onToggle={() => onToggleSection(section)}
+            />
+      {cards.map((group) => {
+        const idx = byIndex.get(group.key) ?? 0;
         const latest = group.records[group.records.length - 1];
         const regNo = [...group.records].reverse().find((r) => r.regNumber)?.regNumber ?? '';
         const mobile = [...group.records].reverse().map((r) => r.studentMobile || r.fatherMobile).find(Boolean) ?? '';
@@ -466,6 +599,9 @@ export function SearchResults({
         // The keyboard-active card always stays open so ↑/↓ still shows its rows.
         const collapsed = !active && allCollapsed !== (flipped?.has(group.key) ?? false);
         const extra = group.records.length - 1;
+        // The record behind the "Now" chip: the pulsing row, else the latest enrollment.
+        const nowRec = group.records.find((r) => r.id === group.pulseId) ?? latest;
+        const nowHex = SECTION_META[group.section ?? 'NOT_REENROLLED'].hex;
         return (
           <div
             key={group.key}
@@ -542,6 +678,15 @@ export function SearchResults({
                   onClick={() => onOpenFiles(latest)}
                 />
                 {hint && <MatchHintChip hint={hint} />}
+                {group.section === 'CANCELLED' && group.discontinued && (
+                  <span
+                    title="Confirmed student who later left"
+                    className="shrink-0 inline-flex items-center h-6 rounded-full border px-2 text-[10.5px] font-semibold leading-none whitespace-nowrap"
+                    style={pill(CORAL)}
+                  >
+                    Discontinued
+                  </span>
+                )}
                 {hasWP && (
                   <span
                     title="Working Professional (Evening College)"
@@ -551,17 +696,27 @@ export function SearchResults({
                     WP
                   </span>
                 )}
-                {/* Collapsed: a one-line peek at the latest enrollment instead of the timeline. */}
-                {collapsed && latest && (
-                  <span className="sr-fade shrink-0 inline-flex items-center gap-1.5 text-[11px] font-medium whitespace-nowrap tabular-nums" style={{ color: MUTED }}>
-                    {[latest.course, latest.year?.replace(' YEAR', ' YR'), latest.academicYear].filter(Boolean).join(' · ')}
-                    {extra > 0 && (
+                {/* "Now: 2nd Yr CE · 2024-25" — where the student stands (always shown);
+                    +N more enrollments when the card is collapsed. */}
+                {nowRec && (
+                  <span
+                    title={NOW_TITLE[group.section ?? 'NOT_REENROLLED']}
+                    className="sr-fade shrink-0 inline-flex items-baseline gap-1 text-[11px] font-medium leading-none whitespace-nowrap tabular-nums cursor-default"
+                    style={{ color: MUTED }}
+                  >
+                    <span className="font-semibold" style={{ color: inkOf(nowHex) }}>{group.section === 'WP' && group.pulseTone !== 'live' ? 'Last' : NOW_LABEL[group.section ?? 'NOT_REENROLLED']}:</span>
+                    <span style={{ color: INK }}>
+                      {[nowRec.year ? NEXT_LABEL[nowRec.year] ?? nowRec.year : '', nowRec.course].filter(Boolean).join(' ')}
+                    </span>
+                    <span style={{ color: FAINT }}>·</span>
+                    {nowRec.academicYear}
+                    {collapsed && extra > 0 && (
                       <span
                         title={`${extra} more enrollment${extra !== 1 ? 's' : ''}`}
-                        className="rounded-full border bg-white px-1.5 py-[2px] text-[10px] leading-none"
-                        style={{ borderColor: V.bandBorder, color: V.ink }}
+                        className="ml-1 text-[10.5px]"
+                        style={{ color: FAINT }}
                       >
-                        +{extra}
+                        +{extra} more
                       </span>
                     )}
                   </span>
@@ -604,6 +759,8 @@ export function SearchResults({
                   isFirst={i === 0}
                   isLast={i === group.records.length - 1}
                   isCurrent={!!currentAcademicYear && s.academicYear === currentAcademicYear}
+                  pulse={s.id === group.pulseId ? group.pulseTone ?? null : null}
+                  groupHasPulse={!!group.pulseId}
                   groupRegNo={regNo}
                   isAdmin={isAdmin}
                   feeStatus={feeLoading ? null : (feeStatus.get(s.id) ?? 'collect')}
@@ -617,6 +774,9 @@ export function SearchResults({
               ))}
             </div>
             )}
+          </div>
+        );
+      })}
           </div>
         );
       })}

@@ -613,9 +613,24 @@ input, textarea, select, [contenteditable]:not([contenteditable='false']) { care
   border: 1px solid var(--dk-border); border-bottom-width: 2px; border-radius: 5px;
   background: #fff; color: var(--dk-ink); font: inherit; font-size: 9.5px; line-height: 1;
 }
+/* Search timeline: the "where they are now" dot emits two staggered waves.
+   --pulse is the wave colour; .sr-pulse-soft is the slower amber "last year of study". */
+.sr-pulse::before, .sr-pulse::after {
+  content: ''; position: absolute; inset: -2px; border-radius: 9999px;
+  border: 2px solid var(--pulse); pointer-events: none;
+  animation: sr-wave 1.8s cubic-bezier(0.2, 0.6, 0.4, 1) infinite;
+}
+.sr-pulse::after { animation-delay: 0.9s; }
+.sr-pulse-soft::before, .sr-pulse-soft::after { animation-duration: 2.8s; }
+.sr-pulse-soft::after { animation-delay: 1.4s; }
+@keyframes sr-wave {
+  from { transform: scale(1);   opacity: 0.75; }
+  to   { transform: scale(2.7); opacity: 0; }
+}
 @media (prefers-reduced-motion: reduce) {
   .sr-card, .sr-fade, .sr-pop { animation: none; }
   .sr-shimmer { animation: none; }
+  .sr-pulse::before, .sr-pulse::after { animation: none; opacity: 0; }
 }
 
 .row-ctx-active-peri {

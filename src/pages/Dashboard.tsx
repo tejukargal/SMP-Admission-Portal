@@ -22,6 +22,7 @@ import { AdmissionOrderModal } from '../components/common/AdmissionOrderModal';
 import { generateTCApplication } from '../utils/tcApplicationPdf';
 import { isConfirmedActive } from '../utils/studentStatus';
 import { isWPStudent } from '../utils/wpStudent';
+import { classifyGroup, SECTION_ORDER, type SearchSection } from '../utils/searchSections';
 import type { ThemeName } from '../utils/dashboardReportPdf';
 import type { Student, Course, Year, Gender, AcademicYear, AdmType, AdmCat, Category, FeeStructure, StudentFeeOverride, FeeRecord } from '../types';
 import { SMP_FEE_HEADS } from '../types';
@@ -393,10 +394,15 @@ export function Dashboard() {
   const [visibleCount, setVisibleCount] = useState(SEARCH_PAGE_SIZE);
   const [activeIdx, setActiveIdx] = useState(-1);
   const [lastSearchTerm, setLastSearchTerm] = useState(searchTerm);
+  // Search result sections: chip filter + collapsed section headers (reset per query).
+  const [sectionFilter, setSectionFilter] = useState<SearchSection | 'ALL'>('ALL');
+  const [collapsedSections, setCollapsedSections] = useState<Set<SearchSection>>(new Set());
   if (lastSearchTerm !== searchTerm) {
     setLastSearchTerm(searchTerm);
     setVisibleCount(SEARCH_PAGE_SIZE);
     setActiveIdx(-1);
+    setSectionFilter('ALL');
+    setCollapsedSections(new Set());
   }
 
   const sortedAcademicYears = useMemo(() => {
@@ -470,8 +476,29 @@ export function Dashboard() {
         if (withFather) group.fatherName = withFather.fatherName;
       }
     }
-    return Array.from(map.values()).sort((a, b) => a.nameSSLC.localeCompare(b.nameSSLC));
-  }, [searchResults]);
+    const currentAY = settings?.currentAcademicYear ?? '';
+    for (const group of map.values()) Object.assign(group, classifyGroup(group.records, currentAY));
+    const rank = (g: StudentGroup) => SECTION_ORDER.indexOf(g.section ?? 'NOT_REENROLLED');
+    return Array.from(map.values()).sort((a, b) => rank(a) - rank(b) || a.nameSSLC.localeCompare(b.nameSSLC));
+  }, [searchResults, settings?.currentAcademicYear]);
+
+  // The cards actually listed (and walked by ↑/↓): chip filter applied, collapsed sections skipped.
+  const navGroups = useMemo(
+    () => studentGroups.filter((g) =>
+      (sectionFilter === 'ALL' || g.section === sectionFilter) && !collapsedSections.has(g.section ?? 'NOT_REENROLLED')),
+    [studentGroups, sectionFilter, collapsedSections],
+  );
+
+  function pickSectionFilter(f: SearchSection | 'ALL') {
+    setSectionFilter(f);
+    setVisibleCount(SEARCH_PAGE_SIZE);
+    setActiveIdx(-1);
+    if (f !== 'ALL') setCollapsedSections((c) => { const n = new Set(c); n.delete(f); return n; });
+  }
+  function toggleSection(sec: SearchSection) {
+    setActiveIdx(-1);
+    setCollapsedSections((c) => { const n = new Set(c); if (n.has(sec)) n.delete(sec); else n.add(sec); return n; });
+  }
 
   // Groups that can be enrolled into their next year in the current academic year:
   // highest year reached isn't 3RD YEAR and there's no enrollment this year yet.
@@ -510,17 +537,17 @@ export function Dashboard() {
       if (inputValue) { e.preventDefault(); setInputValue(''); }
       return;
     }
-    if (!isSearchMode || studentGroups.length === 0) return;
+    if (!isSearchMode || navGroups.length === 0) return;
     if (e.key === 'ArrowDown') {
       e.preventDefault();
-      const next = Math.min(activeIdx + 1, studentGroups.length - 1);
+      const next = Math.min(activeIdx + 1, navGroups.length - 1);
       if (next >= visibleCount) setVisibleCount((c) => c + SEARCH_PAGE_SIZE);
       setActiveIdx(next);
     } else if (e.key === 'ArrowUp') {
       e.preventDefault();
       setActiveIdx((i) => Math.max(i - 1, 0));
     } else if (e.key === 'Enter') {
-      const group = studentGroups[activeIdx < 0 ? 0 : activeIdx];
+      const group = navGroups[activeIdx < 0 ? 0 : activeIdx];
       const latest = group?.records[group.records.length - 1];
       if (latest) { e.preventDefault(); setFeeHistoryStudent(latest); }
     }
@@ -1770,7 +1797,12 @@ const [barsReady, setBarsReady] = useState(false);
 
         /* ── Search results ─────────────────────────────────────────── */
         <SearchResults
-          groups={studentGroups}
+          groups={navGroups}
+          allGroups={studentGroups}
+          sectionFilter={sectionFilter}
+          collapsedSections={collapsedSections}
+          onSectionFilter={pickSectionFilter}
+          onToggleSection={toggleSection}
           query={searchTerm}
           feeStatus={searchFeeStatus}
           groupDue={searchGroupDue}
