@@ -11,6 +11,10 @@ import {
 import { FileCountBadge } from '../student/FileCountBadge';
 import { studentFileOwnerKey } from '../../services/studentFileService';
 import { isWPStudent } from '../../utils/wpStudent';
+import { STUDENT_DEFAULT_THEME } from '../common/modalTheme';
+
+// Header due pill colour — matches the profile Fee tab's solid "Due ₹X" pill.
+const DUE_HEX = STUDENT_DEFAULT_THEME.due;
 
 // Dashboard search results — one profile card per student, with that student's
 // enrollments laid out as a year-by-year timeline. Presentation only: grouping,
@@ -152,13 +156,13 @@ function FeeSummary({ due, loading }: { due: GroupDue | undefined; loading: bool
   }
   if (due > 0) {
     return (
-      // Outline pastel pill, same family as the CONFIRMED status pill.
+      // Solid due pill — same look as DueStatusPill in the student profile's Fee tab.
       <span
         title="Total due across all enrollments"
-        className="sr-pop inline-flex items-center justify-center min-w-[98px] h-7 rounded-full border px-2 text-[11px] font-semibold leading-none tabular-nums whitespace-nowrap cursor-default"
-        style={pastelVar(V.ink, V.ink)}
+        className="sr-pop inline-flex items-center justify-center min-w-[98px] h-7 rounded-full px-3 text-[11.5px] font-semibold leading-none tabular-nums text-white whitespace-nowrap cursor-default"
+        style={{ background: DUE_HEX, boxShadow: `0 2px 8px ${DUE_HEX}40` }}
       >
-        ₹{due.toLocaleString('en-IN')} due
+        Due ₹{due.toLocaleString('en-IN')}
       </span>
     );
   }
