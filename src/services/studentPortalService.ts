@@ -119,7 +119,8 @@ export async function fetchMyRefundRecords(regNumber: string): Promise<RefundRec
 }
 
 export async function fetchMyExamResults(regNumber: string): Promise<ExamResult[]> {
-  const q = query(collection(studentDb, 'examResults'), where('regNumber', '==', regNumber));
+  // Only sessions the admin has published are readable (see firestore.rules).
+  const q = query(collection(studentDb, 'examResults'), where('regNumber', '==', regNumber), where('published', '==', true));
   const snap = await getDocs(q);
   return snap.docs.map((d) => ({ id: d.id, ...d.data() } as ExamResult));
 }

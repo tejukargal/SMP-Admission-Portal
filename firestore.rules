@@ -403,10 +403,14 @@ service cloud.firestore {
 
     // ── Exam Results (parsed from Result Ledger PDFs) ─────────────────────
     // Both admin and staff can view; students can view their own (read-only,
-    // matched via regNumber — part of the student portal's academic profile).
+    // matched via regNumber) only once the admin has published that exam
+    // session from the Results page (`published` is set on every doc of the
+    // session). A student query must therefore also filter published == true.
     match /examResults/{resultId} {
       allow read: if isActiveUser()
-        || (isStudentClaim() && resource.data.regNumber == request.auth.token.regNumber);
+        || (isStudentClaim()
+            && resource.data.regNumber == request.auth.token.regNumber
+            && resource.data.get('published', false) == true);
       allow create, update: if isAdmin()
         && request.resource.data.keys().hasAll(['regNumber', 'studentName', 'examSession']);
       allow delete: if isAdmin();

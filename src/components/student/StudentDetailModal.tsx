@@ -1,4 +1,4 @@
-import { useState, useEffect, useRef } from 'react';
+import { useState, useEffect, useRef, useMemo } from 'react';
 import { getAllFeeRecordsByStudent, getAllFeeRecordsByRegNumber, removeFeeRecordRemark } from '../../services/feeRecordService';
 import { getFeeStructure } from '../../services/feeStructureService';
 import { getFeeOverride } from '../../services/feeOverrideService';
@@ -21,7 +21,8 @@ import { generateSeatCancellationRefundVoucher } from '../../utils/seatCancellat
 import { useAuth } from '../../contexts/AuthContext';
 import { getExamResultsByRegNumber, deleteExamResult } from '../../services/resultService';
 import { invalidateResultsCache } from '../../hooks/useResults';
-import { mergeResultsBySession } from '../../utils/resultMerge';
+import { buildStanding, isAbsent, type StudentSessionGroup } from '../../utils/resultStanding';
+import { statusColor } from '../results/resultUi';
 import { useStudentDocuments } from '../../hooks/useStudentDocuments';
 import { docSummary, hasCopyType } from '../../services/studentDocumentService';
 import { useStudentFiles } from '../../hooks/useStudentFiles';
@@ -1601,23 +1602,17 @@ function groupSubjectsBySem(subjects: ExamResult['subjects']): [number, ExamResu
     if (group) group.push(s);
     else map.set(s.sem, [s]);
   }
-  return Array.from(map.entries()).sort((a, b) => a[0] - b[0]);
+  return Array.from(map.entries()).sort((a, b) => b[0] - a[0]);
 }
 
-function resultColor(overallResult: string): string {
-  if (overallResult === 'FAILS' || overallResult === 'FAIL') return CORAL;
-  if (overallResult === 'AB') return AMBER;
-  if (overallResult === 'Distinction') return MINT;
-  return SKY;
-}
-
-/** Subject count chips: subjects / passed / failed / absent. */
+/** Subject count chips for one exam sitting: written / passed / failed / absent. */
 function SubjectChips({ subjects, small }: { subjects: ExamResult['subjects']; small?: boolean }) {
+  const absent = subjects.filter((s) => s.result !== 'P' && isAbsent(s)).length;
   const chips = [
-    { label: `${subjects.length} subject${subjects.length === 1 ? '' : 's'}`, color: FALLBACK_COLOR },
+    { label: `${subjects.length} paper${subjects.length === 1 ? '' : 's'} written`, color: FALLBACK_COLOR },
     { label: `${subjects.filter((s) => s.result === 'P').length} passed`, color: MINT },
-    { label: `${subjects.filter((s) => s.result === 'F').length} failed`, color: CORAL },
-    { label: `${subjects.filter((s) => s.result === 'AB').length} absent`, color: AMBER },
+    { label: `${subjects.filter((s) => s.result !== 'P').length - absent} failed`, color: CORAL },
+    ...(absent > 0 ? [{ label: `${absent} absent`, color: AMBER }] : []),
   ];
   return (
     <>
@@ -1646,21 +1641,24 @@ function ResultsTab({
 }) {
   const { role } = useAuth();
   const isAdmin = role === 'admin';
-  const [selected, setSelected] = useState<ExamResult | null>(null);
+  const [showDetail, setShowDetail] = useState(false);
   const [deletingKey, setDeletingKey] = useState<string | null>(null);
 
-  const sections = mergeResultsBySession(records);
+  // Sessions are ordered by exam month (newest first), not import time; the
+  // newest session's ledger carries the cumulative standing.
+  const standing = useMemo(() => (records.length ? buildStanding(records) : null), [records]);
 
-  async function handleDelete(section: ReturnType<typeof mergeResultsBySession>[number]) {
-    const label = section.sourceCount > 1
-      ? `all ${section.sourceCount} sheets under "${section.examSession}"`
-      : `the "${section.examSession}" result`;
+  async function handleDelete(section: StudentSessionGroup) {
+    const label = section.docs.length > 1
+      ? `all ${section.docs.length} sheets under "${section.label}"`
+      : `the "${section.label}" result`;
     if (!window.confirm(`Delete ${label}? This cannot be undone.`)) return;
 
-    setDeletingKey(section.id);
+    const ids = section.docs.map((d) => d.id);
+    setDeletingKey(section.slug);
     try {
-      await Promise.all(section.sourceIds.map((id) => deleteExamResult(id)));
-      onRecordsChange(records.filter((r) => !section.sourceIds.includes(r.id)));
+      await Promise.all(ids.map((id) => deleteExamResult(id)));
+      onRecordsChange(records.filter((r) => !ids.includes(r.id)));
       invalidateResultsCache();
     } catch {
       window.alert('Failed to delete result. Please try again.');
@@ -1671,7 +1669,7 @@ function ResultsTab({
 
   if (loading) return <CardSkeleton />;
 
-  if (records.length === 0) {
+  if (!standing) {
     return (
       <EmptyState
         color={SKY}
@@ -1682,73 +1680,104 @@ function ResultsTab({
     );
   }
 
+  const mainBacklogs = standing.backlogs.filter((b) => !b.bridge);
+
   return (
     <div className="px-5 py-4 space-y-3" style={{ animation: 'content-enter 0.26s ease-out' }}>
-      {/* Summary bar */}
-      <div className="flex items-center justify-between">
+      {/* Standing summary */}
+      <div className="flex flex-wrap items-center gap-2">
+        <LinePill value={standing.status} color={statusColor(standing.status)} dot />
         <SummaryPill color={SKY}>
-          {sections.length} exam session{sections.length > 1 ? 's' : ''} found
+          CGPA {standing.cgpa ?? 'pending'} · {standing.credits.earned}/{standing.credits.applied} credits
         </SummaryPill>
+        {standing.tally.overall.papers > 0 && (
+          <SummaryPill color={standing.tally.overall.pending ? CORAL : MINT}>
+            {standing.tally.overall.papers} papers · {standing.tally.overall.passed} passed · {standing.tally.overall.pending} pending
+          </SummaryPill>
+        )}
+        {mainBacklogs.length > 0 && standing.tally.overall.papers === 0 && (
+          <LinePill value={`${mainBacklogs.length} backlog${mainBacklogs.length === 1 ? '' : 's'}`} color={CORAL} />
+        )}
+        <span className="text-[11px] font-medium text-[#8A93A3]">
+          {standing.sessions.length} exam session{standing.sessions.length > 1 ? 's' : ''} · latest {standing.latestSessionLabel}
+        </span>
+        <span className="ml-auto">
+          <PillBtn color={SKY} onClick={() => setShowDetail(true)}>
+            View Full Result
+            <svg width="10" height="10" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.6" strokeLinecap="round" strokeLinejoin="round"><polyline points="9 18 15 12 9 6"/></svg>
+          </PillBtn>
+        </span>
       </div>
 
-      {/* Session cards — one per distinct exam session, consolidating any
-          sheets (e.g. separate Sem-1/Sem-2 ledgers) printed under it. */}
-      {sections.map((r) => (
-        <RecordCard
-          key={r.id}
-          color={SKY}
-          icon={Ico.doc}
-          title={r.examSession}
-          pills={
-            <>
-              {r.semesterCount > 1 && <LinePill value={`${r.semesterCount} sems`} color={SKY} />}
-              <LinePill value={r.overallResult} color={resultColor(r.overallResult)} dot />
-            </>
-          }
-          actions={
-            <>
-              <PillBtn color={SKY} onClick={() => setSelected(r)}>
-                View Full Result
-                <svg width="10" height="10" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.6" strokeLinecap="round" strokeLinejoin="round"><polyline points="9 18 15 12 9 6"/></svg>
-              </PillBtn>
-              {isAdmin && (
-                <PillBtn color={CORAL} onClick={() => void handleDelete(r)} disabled={deletingKey === r.id}>
+      {/* Session cards — newest exam first; each lists only the papers written in that sitting. */}
+      {standing.sessions.map((s) => {
+        const subjects = s.docs.flatMap((d) => d.subjects);
+        const sems = groupSubjectsBySem(subjects);
+        const grid = s.docs.flatMap((d) => d.semesterSummary);
+        const topSem = sems[0]?.[0];
+        const sgpa = grid.find((g) => g.semester === topSem)?.sgpa ?? null;
+        const cgpaDoc = s.docs.find((d) => d.cgpa !== null) ?? s.docs[0];
+        const sit = standing.tally.bySession.find((x) => x.slug === s.slug);
+        return (
+          <RecordCard
+            key={s.slug}
+            color={SKY}
+            icon={Ico.doc}
+            title={s.label}
+            pills={
+              <>
+                {!s.published && <LinePill value="Not published" color={FALLBACK_COLOR} />}
+                <LinePill value={s.status} color={statusColor(s.status)} dot />
+              </>
+            }
+            actions={
+              isAdmin ? (
+                <PillBtn color={CORAL} onClick={() => void handleDelete(s)} disabled={deletingKey === s.slug}>
                   {Ico.trash}
-                  {deletingKey === r.id ? 'Deleting…' : 'Delete'}
+                  {deletingKey === s.slug ? 'Deleting…' : 'Delete'}
                 </PillBtn>
-              )}
-            </>
-          }
-        >
-          <div className="flex flex-wrap items-center gap-2">
-            <div
-              className="flex flex-col justify-center rounded-xl border px-3 py-1.5 mr-1"
-              style={{ background: `${SKY}0F`, borderColor: `${SKY}40` }}
-            >
-              <span className="text-[8.5px] font-medium uppercase tracking-[0.8px] text-[#8A93A3] leading-none">CGPA</span>
-              <span className="mt-1 text-[14px] font-semibold leading-none tabular-nums" style={{ color: inkOf(SKY) }}>
-                {r.cgpa ?? (r.cgpaStatus || '—')}
-              </span>
-            </div>
-            <SubjectChips subjects={r.subjects} />
-          </div>
-
-          {/* Sem-wise breakdown — only useful when the session spans more
-              than one semester (backlog sheets combine several). */}
-          {r.semesterCount > 1 && (
-            <div className="mt-3 rounded-xl border border-[#E3EDF5] divide-y divide-[#EEF3F7] overflow-hidden">
-              {groupSubjectsBySem(r.subjects).map(([sem, subs]) => (
-                <div key={sem} className="flex flex-wrap items-center gap-1.5 px-3 py-1.5 bg-[#F7FBFE]">
-                  <span className="text-[11px] font-semibold w-14 shrink-0" style={{ color: inkOf(SKY) }}>Sem {sem}</span>
-                  <SubjectChips subjects={subs} small />
+              ) : undefined
+            }
+          >
+            <div className="flex flex-wrap items-center gap-2">
+              {[
+                { label: topSem ? `Sem ${topSem} SGPA` : 'SGPA', value: sgpa ?? '—' },
+                { label: 'CGPA', value: cgpaDoc.cgpa ?? (cgpaDoc.cgpaStatus || '—') },
+              ].map((t) => (
+                <div
+                  key={t.label}
+                  className="flex flex-col justify-center rounded-xl border px-3 py-1.5"
+                  style={{ background: `${SKY}0F`, borderColor: `${SKY}40` }}
+                >
+                  <span className="text-[8.5px] font-medium uppercase tracking-[0.8px] text-[#8A93A3] leading-none">{t.label}</span>
+                  <span className="mt-1 text-[14px] font-semibold leading-none tabular-nums" style={{ color: inkOf(SKY) }}>{t.value}</span>
                 </div>
               ))}
+              <SubjectChips subjects={subjects} />
+              {sit && sit.backlogWritten > 0 && (
+                <>
+                  <LinePill value={`New ${sit.newPassed}/${sit.newWritten} passed`} color={sit.newFailed ? AMBER : MINT} />
+                  <LinePill value={`Backlogs cleared ${sit.backlogCleared}/${sit.backlogWritten}`} color={sit.backlogFailed ? CORAL : MINT} />
+                </>
+              )}
             </div>
-          )}
-        </RecordCard>
-      ))}
 
-      {selected && <ResultDetailModal result={selected} onClose={() => setSelected(null)} />}
+            {/* Sem-wise breakdown — shown when the sitting included backlog papers of other semesters. */}
+            {sems.length > 1 && (
+              <div className="mt-3 rounded-xl border border-[#E3EDF5] divide-y divide-[#EEF3F7] overflow-hidden">
+                {sems.map(([sem, subs]) => (
+                  <div key={sem} className="flex flex-wrap items-center gap-1.5 px-3 py-1.5 bg-[#F7FBFE]">
+                    <span className="text-[11px] font-semibold w-14 shrink-0" style={{ color: inkOf(SKY) }}>Sem {sem}</span>
+                    <SubjectChips subjects={subs} small />
+                  </div>
+                ))}
+              </div>
+            )}
+          </RecordCard>
+        );
+      })}
+
+      {showDetail && <ResultDetailModal standing={standing} onClose={() => setShowDetail(false)} />}
     </div>
   );
 }

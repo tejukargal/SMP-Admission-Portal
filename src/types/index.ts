@@ -541,7 +541,8 @@ export interface ExamResultSubject {
   iaTrPr: string;      // raw "225/--/80" style string; '' when not provided (e.g. Format B)
   result: 'P' | 'F' | 'AB';
   credit: number;
-  grade: string;
+  grade: string;            // 'F*' = absent (as printed on the 2023–24 ledgers)
+  bridge?: boolean;         // lateral-entry bridge course — listed apart, carries no grid credit
 }
 
 export interface ExamResultSemesterSummary {
@@ -702,13 +703,15 @@ export interface StudentMessage {
 
 /** A single student's parsed result, from a course-wise Result Ledger PDF. */
 export interface ExamResult {
-  id: string;                      // `${regNumber}__${examSession slug}`
+  id: string;                      // Format A `${regNumber}__${sessionSlug}`; Format B `${regNumber}__SEM${n}__${sessionSlug}` (older docs: `${regNumber}__SEM${n}`)
   regNumber: string;
   studentName: string;
   parentName: string;
   course: Course;
   collegeCode: string;
   examSession: string;             // "Apr/May-2026(26A)" as printed on the ledger
+  sessionSlug?: string;            // slug of examSession — keys resultPublications; backfilled on older docs
+  sessionKey?: string;             // 'YYYY-MM' exam month for ordering sessions (Nov/Dec → 11, Apr/May → 05)
   subjects: ExamResultSubject[];
   semesterSummary: ExamResultSemesterSummary[];
   creditsEarnedCumulative: number | null;
@@ -716,7 +719,10 @@ export interface ExamResult {
   cgpaStatus: string;              // e.g. "Credit(s) Pending" when cgpa is non-numeric
   percentageConversion: number | null;
   overallResult: string;           // First Class / Second Class / Distinction / FAILS / etc.
-  admissionType: string;           // 'Regular' / 'Lateral' etc; '' when not provided (e.g. Format A)
+  admissionType: string;           // 'Regular' / 'Lateral' etc; Format A sets 'Lateral' for "#"-marked / Sem-III-start grids, else ''
+  remark?: string;                 // printed in place of the name, e.g. "Pending for Marks Card Issue Clear" (overallResult 'Withheld')
+  published?: boolean;             // visible to the student (portal/briefing) — set per exam session from the Results page; new imports start false
+  publishedAt?: string;            // ISO, last time the session was published
   institutionName: string;         // full institution name; '' when not provided (e.g. Format A)
   studentId: string;               // '' if no matching student found
   academicYear: string;            // '' if unmatched (AcademicYear string when matched)

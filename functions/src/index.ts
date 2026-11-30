@@ -768,6 +768,8 @@ interface StudentDoc {
 // exam session) — only what the digest cites.
 interface ExamResultDoc {
   examSession?: string;
+  sessionKey?: string;     // 'YYYY-MM' exam month — orders sessions
+  published?: boolean;     // admin published this session to students
   subjects?: { sem?: string | number; code?: string; subject?: string; result?: string; grade?: string }[];
   semesterSummary?: { semester?: string | number; sgpa?: number | null }[];
   cgpa?: number | null;
@@ -2501,15 +2503,21 @@ async function collectStudentBriefingData(regNumber: string): Promise<{ primary:
     .filter((n) => !n.inactiveAt && noticeAppliesToStudent(n, primary))
     .slice(0, 8);
 
-  // Latest exam session only — the ledger import keeps one doc per session,
-  // and "what should I clear / how am I doing" is about the most recent one.
+  // Latest PUBLISHED exam session only (unpublished sessions stay hidden from
+  // students), ordered by exam month rather than import time. The ledger's
+  // Result is cumulative: "FAILS" means some credit is still pending in any
+  // semester, not that this exam was failed.
   const latestResult = resultsSnap.docs
     .map((d) => d.data() as ExamResultDoc)
-    .sort((a, b) => (b.updatedAt ?? b.importedAt ?? '').localeCompare(a.updatedAt ?? a.importedAt ?? ''))[0];
+    .filter((r) => r.published === true)
+    .sort((a, b) => (b.sessionKey ?? '').localeCompare(a.sessionKey ?? '')
+      || (b.updatedAt ?? b.importedAt ?? '').localeCompare(a.updatedAt ?? a.importedAt ?? ''))[0];
   const resultLines: string[] = [];
   if (latestResult) {
     const cgpa = typeof latestResult.cgpa === 'number' ? String(latestResult.cgpa) : (latestResult.cgpaStatus || 'n/a');
-    resultLines.push(`- Session: ${latestResult.examSession ?? 'unknown'} | Overall result: ${latestResult.overallResult ?? 'n/a'} | CGPA: ${cgpa}`);
+    const printed = (latestResult.overallResult ?? '').replace(/^#\s*/, '');
+    const standing = /^FAILS?$/i.test(printed) ? 'Credits pending (backlog in some semester)' : (printed || 'n/a');
+    resultLines.push(`- Session: ${latestResult.examSession ?? 'unknown'} | Standing: ${standing} | CGPA: ${cgpa}`);
     const sgpas = (latestResult.semesterSummary ?? [])
       .filter((s) => typeof s.sgpa === 'number')
       .slice(-2)
@@ -2518,8 +2526,8 @@ async function collectStudentBriefingData(regNumber: string): Promise<{ primary:
     const toClear = (latestResult.subjects ?? []).filter((s) => s.result === 'F' || s.result === 'AB');
     resultLines.push(
       toClear.length > 0
-        ? `- Subjects to clear (${toClear.length}): ${toClear.map((s) => `${s.subject ?? ''} (${s.code ?? ''}, ${s.result === 'AB' ? 'absent' : 'fail'})`).join('; ')}`
-        : `- All ${(latestResult.subjects ?? []).length} subjects passed`,
+        ? `- Papers not cleared in this session (${toClear.length}): ${toClear.map((s) => `${s.subject ?? ''} (${s.code ?? ''}, ${s.result === 'AB' || s.grade === 'F*' ? 'absent' : 'fail'})`).join('; ')}`
+        : `- All ${(latestResult.subjects ?? []).length} papers written in this session passed`,
     );
   }
 
