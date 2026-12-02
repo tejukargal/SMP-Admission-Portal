@@ -19,7 +19,8 @@ import { TransferCertificateModal } from '../components/common/TransferCertifica
 import { ProvisionalCertificateModal } from '../components/common/ProvisionalCertificateModal';
 import { CourseCompletionCertificateModal } from '../components/common/CourseCompletionCertificateModal';
 import { AdmissionOrderModal } from '../components/common/AdmissionOrderModal';
-import { generateTCApplication } from '../utils/tcApplicationPdf';
+import { generateTCApplication, openPrintWindow } from '../utils/tcApplicationPdf';
+import { prepareDCApplication, type DCApplicationPrep } from '../utils/dcApplicationPdf';
 import { isConfirmedActive } from '../utils/studentStatus';
 import { isWPStudent } from '../utils/wpStudent';
 import { classifyGroup, SECTION_ORDER, type SearchSection } from '../utils/searchSections';
@@ -305,6 +306,23 @@ export function Dashboard() {
   const [pcStudent, setPcStudent] = useState<Student | null>(null);
   const [cccStudent, setCccStudent] = useState<Student | null>(null);
   const [admOrderStudent, setAdmOrderStudent] = useState<Student | null>(null);
+  // Diploma Certificate application — warn (don't block) when fee dues exist
+  const [dcDuesWarn, setDcDuesWarn] = useState<({ student: Student } & DCApplicationPrep) | null>(null);
+  const dcLoadingRef = useRef(false);
+
+  async function handleDCApplication(student: Student) {
+    if (dcLoadingRef.current) return;
+    dcLoadingRef.current = true;
+    try {
+      const prep = await prepareDCApplication(student);
+      if (prep.totalDue > 0) setDcDuesWarn({ student, ...prep });
+      else openPrintWindow(prep.html);
+    } catch (err) {
+      console.error('Diploma Certificate application failed', err);
+    } finally {
+      dcLoadingRef.current = false;
+    }
+  }
 
   useEffect(() => {
     if (!ctxMenu) return;
@@ -2772,6 +2790,17 @@ const [barsReady, setBarsReady] = useState(false);
             {ctxMenu.student.year === '3RD YEAR' && (
               <button
                 className="group w-full text-left px-3 py-[5px] text-[12px] font-medium text-[#5B6371] hover:bg-(--dk-tint) hover:text-(--dk-ink) flex items-center gap-2 transition-colors duration-100"
+                onClick={() => { void handleDCApplication(ctxMenu.student); setCtxMenu(null); }}
+              >
+                <span className="w-[20px] h-[20px] rounded-[6px] bg-(--dk-tile) text-[#5B6371] flex items-center justify-center flex-shrink-0 group-hover:bg-(--dk-band) group-hover:text-(--dk-ink) transition-colors">
+                  <svg width="10" height="10" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><circle cx="12" cy="8" r="6"/><path d="M8.2 13.2L7 22l5-3 5 3-1.2-8.8"/></svg>
+                </span>
+                Diploma Certificate Application
+              </button>
+            )}
+            {ctxMenu.student.year === '3RD YEAR' && (
+              <button
+                className="group w-full text-left px-3 py-[5px] text-[12px] font-medium text-[#5B6371] hover:bg-(--dk-tint) hover:text-(--dk-ink) flex items-center gap-2 transition-colors duration-100"
                 onClick={() => { setCccStudent(ctxMenu.student); setCtxMenu(null); }}
               >
                 <span className="w-[20px] h-[20px] rounded-[6px] bg-(--dk-tile) text-[#5B6371] flex items-center justify-center flex-shrink-0 group-hover:bg-(--dk-band) group-hover:text-(--dk-ink) transition-colors">
@@ -2814,6 +2843,61 @@ const [barsReady, setBarsReady] = useState(false);
         student={admOrderStudent}
         onClose={() => setAdmOrderStudent(null)}
       />
+    )}
+    {dcDuesWarn && (
+      <div className="font-wp fixed inset-0 z-50 flex items-center justify-center" style={{ animation: 'backdrop-enter 0.2s ease-out' }}>
+        <div className="absolute inset-0 bg-[#1E2340]/30" onClick={() => setDcDuesWarn(null)} aria-hidden="true" />
+        <div className="relative rounded-2xl border border-[#F5C2C7] bg-[#FFF5F6] shadow-[0_24px_60px_rgba(63,75,184,0.18)] w-full max-w-md mx-4 overflow-hidden" style={{ animation: 'modal-enter 0.25s ease-out' }}>
+          <div className="px-5 py-3.5 flex items-center justify-between border-b border-[#F5C2C7]">
+            <div>
+              <p className="text-xs font-medium uppercase tracking-wider text-[#B42335]">Fee Dues Pending</p>
+              <p className="text-sm font-medium text-gray-800 truncate max-w-[300px]">{dcDuesWarn.student.studentNameSSLC}</p>
+            </div>
+            <button
+              onClick={() => setDcDuesWarn(null)}
+              className="rounded-full w-6 h-6 flex items-center justify-center text-gray-400 hover:text-gray-700 hover:bg-white/60 transition-colors text-sm leading-none cursor-pointer"
+              aria-label="Close"
+            >
+              ×
+            </button>
+          </div>
+          <div className="p-4 space-y-3">
+            <p className="text-xs text-gray-600">
+              This student has unpaid fees. The Diploma Certificate application will print with these dues shown.
+            </p>
+            <table className="w-full text-xs border-collapse">
+              <tbody>
+                {dcDuesWarn.dueRows.map((r) => (
+                  <tr key={r.academicYear} className="border-b border-[#F5C2C7]">
+                    <td className="px-3 py-2 text-gray-700">{r.academicYear} <span className="text-gray-400">· {r.studyYear}</span></td>
+                    <td className="px-3 py-2 text-right tabular-nums font-medium text-[#B42335]">₹ {(r.allotted! - r.paid).toLocaleString('en-IN')}</td>
+                  </tr>
+                ))}
+              </tbody>
+              <tfoot>
+                <tr>
+                  <td className="px-3 py-2 font-medium uppercase tracking-wide text-[#B42335]">Total Due</td>
+                  <td className="px-3 py-2 text-right tabular-nums font-semibold text-sm text-[#B42335]">₹ {dcDuesWarn.totalDue.toLocaleString('en-IN')}</td>
+                </tr>
+              </tfoot>
+            </table>
+          </div>
+          <div className="px-4 pb-4 flex justify-end gap-2">
+            <button
+              onClick={() => setDcDuesWarn(null)}
+              className="px-4 py-1.5 text-xs font-medium rounded-full border border-gray-300 text-gray-600 hover:bg-white transition-colors cursor-pointer"
+            >
+              Cancel
+            </button>
+            <button
+              onClick={() => { openPrintWindow(dcDuesWarn.html); setDcDuesWarn(null); }}
+              className="px-4 py-1.5 text-xs font-medium rounded-full border border-[#B42335] text-[#B42335] hover:bg-[#B42335] hover:text-white transition-colors cursor-pointer"
+            >
+              Print anyway
+            </button>
+          </div>
+        </div>
+      </div>
     )}
 
     {/* Course modal */}

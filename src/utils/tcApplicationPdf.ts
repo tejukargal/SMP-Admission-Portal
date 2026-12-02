@@ -1,7 +1,7 @@
 import type { Student, AcademicYear } from '../types';
 import { isLateralEntry } from './wpStudent';
 
-const COURSE_NAMES: Record<string, string> = {
+export const COURSE_NAMES: Record<string, string> = {
   CE: 'Civil Engineering',
   ME: 'Mechanical Engineering',
   EC: 'Electronics & Communication Engineering',
@@ -14,12 +14,12 @@ const MONTHS = [
   'July', 'August', 'September', 'October', 'November', 'December',
 ];
 
-function formatToday(): string {
+export function formatToday(): string {
   const d = new Date();
   return `${d.getDate()} ${MONTHS[d.getMonth()]} ${d.getFullYear()}`;
 }
 
-function academicYearRange(from: AcademicYear, to: AcademicYear): string {
+export function academicYearRange(from: AcademicYear, to: AcademicYear): string {
   const start = parseInt(from.split('-')[0], 10);
   const end   = parseInt(to.split('-')[0], 10);
   const years: string[] = [];
@@ -30,7 +30,7 @@ function academicYearRange(from: AcademicYear, to: AcademicYear): string {
   return years.join(', ');
 }
 
-function esc(s: string): string {
+export function esc(s: string): string {
   return s
     .replace(/&/g, '&amp;')
     .replace(/</g, '&lt;')
@@ -38,12 +38,12 @@ function esc(s: string): string {
     .replace(/"/g, '&quot;');
 }
 
-function inr(n: number): string {
+export function inr(n: number): string {
   return '₹ ' + n.toLocaleString('en-IN');
 }
 
 // ── Per-year fee due row ──────────────────────────────────────────────────────
-interface YearDueRow {
+export interface YearDueRow {
   studyYear: string;
   academicYear: string;
   allotted: number | null;
@@ -51,7 +51,7 @@ interface YearDueRow {
   unavailable: boolean;
 }
 
-async function loadFeeDues(records: Student[]): Promise<YearDueRow[]> {
+export async function loadFeeDues(records: Student[]): Promise<YearDueRow[]> {
   const { SMP_FEE_HEADS } = await import('../types');
   const { getFeeStructuresByAcademicYear } = await import('../services/feeStructureService');
   const { getFeeRecordsByStudent } = await import('../services/feeRecordService');
@@ -122,7 +122,7 @@ async function loadFeeDues(records: Student[]): Promise<YearDueRow[]> {
   return rows;
 }
 
-function buildFeeSection(rows: YearDueRow[]): string {
+export function buildFeeSection(rows: YearDueRow[]): string {
   const dueRows = rows.filter((r) => !r.unavailable && r.allotted !== null && (r.allotted - r.paid) > 0);
   const totalDue = dueRows.reduce((s, r) => s + (r.allotted! - r.paid), 0);
 
@@ -379,12 +379,21 @@ export async function generateTCApplication(student: Student): Promise<void> {
   const { admittedYear, studiedTillYear, lastStudiedYear, records } = await getStudentEnrollmentHistory(student);
   const feeDues = await loadFeeDues(records);
   const base = buildTCApplicationHTML(student, admittedYear, studiedTillYear, lastStudiedYear, feeDues);
-  const html = base.replace('</body>', `<script>
+  openPrintWindow(withAutoPrint(base));
+}
+
+/** Inject the auto-print / auto-close script before </body>. */
+export function withAutoPrint(html: string): string {
+  return html.replace('</body>', `<script>
   window.onload = function () {
     window.print();
     window.addEventListener('afterprint', function () { window.close(); });
   };
 </script>\n</body>`);
+}
+
+/** Open an HTML document in a new tab (falls back to an anchor click if blocked). */
+export function openPrintWindow(html: string): void {
   const blob = new Blob([html], { type: 'text/html; charset=utf-8' });
   const url  = URL.createObjectURL(blob);
   const win  = window.open(url, '_blank');
