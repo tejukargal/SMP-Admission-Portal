@@ -1,9 +1,11 @@
 import { useEffect, useRef, useState, type CSSProperties, type MouseEvent } from 'react';
 import {
   IdentificationCard, IdentificationBadge, Phone, Eye, PencilSimple, MagnifyingGlass, CheckCircle, ArrowDown,
-  ArrowUp, Check, DotsThree, CaretDown, CaretUp,
+  ArrowUp, Check, DotsThree, CaretDown, CaretUp, Certificate,
 } from '@phosphor-icons/react';
 import type { Student, Gender, Year, AcademicYear } from '../../types';
+import type { TCRecord } from '../../services/tcService';
+import { formatDate } from '../../utils/feeReceipts';
 import {
   CARD, pastel, inkOf, PERI, V, mix, pastelVar, INK, MUTED, FAINT,
   MINT, AMBER, CORAL, COURSE_HEX, YEAR_HEX, BOY_HEX, GIRL_HEX, SEARCH_PAGE_SIZE,
@@ -64,6 +66,43 @@ const WP_HEX = '#5B9A2F';
 const PASSED_HEX = '#2F7FD1';
 const TRANSFER_HEX = '#8B5CF6';
 const PENDING_HEX = '#64748B';
+const TC_HEX = '#D9467A';
+
+// tcHistory lives on the student doc (see tcService.saveTcRecord) but isn't on the Student type.
+type WithTc = Student & { tcHistory?: TCRecord[] };
+
+/** Every TC issued to this student, across all enrollment docs, newest first. */
+function groupTcRecords(records: Student[]): TCRecord[] {
+  return records
+    .flatMap((r) => (r as WithTc).tcHistory ?? [])
+    .sort((a, b) => (b.issuedAt ?? '').localeCompare(a.issuedAt ?? ''));
+}
+
+/** Header chip: "TC Issued · 0012/2025-26" with issue details in the tooltip. */
+function TcIssuedChip({ records }: { records: TCRecord[] }) {
+  const main = records.find((r) => !r.isDuplicate) ?? records[0];
+  const dups = records.filter((r) => r.isDuplicate).length;
+  const title = [
+    'Transfer Certificate issued',
+    main.tcNumber ? `TC No: ${main.tcNumber}` : '',
+    main.issuedAt ? `Issued on: ${formatDate(main.issuedAt)}` : '',
+    main.dateOfLeaving ? `Date of leaving: ${main.dateOfLeaving}` : '',
+    main.semester ? `Semester: ${main.semester}` : '',
+    dups > 0 ? `Duplicates issued: ${dups}` : '',
+  ].filter(Boolean).join('\n');
+  return (
+    <span
+      title={title}
+      className="shrink-0 inline-flex items-center gap-1 h-6 rounded-full border px-2 text-[10.5px] font-semibold leading-none whitespace-nowrap tabular-nums cursor-default"
+      style={pill(TC_HEX)}
+    >
+      <Certificate size={11} weight="bold" />
+      TC Issued
+      {main.tcNumber && <span className="font-medium">· {main.tcNumber}</span>}
+      {dups > 0 && <span className="font-medium opacity-70">+{dups} dup</span>}
+    </span>
+  );
+}
 
 const SECTION_META: Record<SearchSection, { label: string; hint: string; hex: string }> = {
   CURRENT:        { label: 'Current Year',             hint: 'Enrolled in the current academic year',          hex: MINT },
@@ -602,6 +641,7 @@ export function SearchResults({
         // The record behind the "Now" chip: the pulsing row, else the latest enrollment.
         const nowRec = group.records.find((r) => r.id === group.pulseId) ?? latest;
         const nowHex = SECTION_META[group.section ?? 'NOT_REENROLLED'].hex;
+        const tcRecs = groupTcRecords(group.records);
         return (
           <div
             key={group.key}
@@ -678,6 +718,7 @@ export function SearchResults({
                   onClick={() => onOpenFiles(latest)}
                 />
                 {hint && <MatchHintChip hint={hint} />}
+                {tcRecs.length > 0 && <TcIssuedChip records={tcRecs} />}
                 {group.section === 'CANCELLED' && group.discontinued && (
                   <span
                     title="Confirmed student who later left"
