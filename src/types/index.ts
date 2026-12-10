@@ -491,7 +491,9 @@ export interface GovHeadRefs {
 
 export interface FeeRemittance {
   id:          string;
-  academicYear: AcademicYear;
+  academicYear: AcademicYear;   // year the payment was RECORDED in (tracker it was entered from)
+  /** Year whose dues this payment clears ("belongs to"). Absent on older docs → same as academicYear. */
+  forYear?:    AcademicYear;
   payee:       RemittancePayee;
   phase:       string;          // e.g. "1st Phase", "2nd Phase"
   date:        string;          // YYYY-MM-DD

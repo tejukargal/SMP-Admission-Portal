@@ -30,3 +30,9 @@ export function formatIsoDateTime(iso: string): string {
 export function daysAgo(iso: string): number {
   return Math.floor((Date.now() - Date.parse(iso)) / 86_400_000);
 }
+
+/** 'YYYY-MM-DD' → 'dd/mm/yyyy' (falls back to the input when it isn't an ISO date). */
+export function formatDmy(iso: string): string {
+  const [y, m, d] = iso.slice(0, 10).split('-');
+  return y && m && d ? `${d}/${m}/${y}` : iso;
+}

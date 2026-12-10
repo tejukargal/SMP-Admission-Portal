@@ -25,7 +25,9 @@ import {
 } from '../utils/feeStatistics';
 import type { Course, Year, AdmType, AdmCat, AcademicYear, FeeStructure, FeeRecord, Student, SMPFeeHead, RemittancePayee, RemittanceMode, RemittanceScope, GovHeadAmounts, GovHeadRefs, FeeRemittance, BudgetHeadEntry, BudgetHeadKey, BudgetExpenseItem, WPStudentCounts, WPCourseYearCounts, StudentFeeOverride, FeeAdditionalHead } from '../types';
 import { SMP_FEE_HEADS } from '../types';
-import { addFeeRemittance, updateFeeRemittance, deleteFeeRemittance } from '../services/feeRemittanceService';
+import { addFeeRemittance, updateFeeRemittance, deleteFeeRemittance, remittanceYear } from '../services/feeRemittanceService';
+import { previousAcademicYear } from '../utils/summaryReport';
+import { formatDmy } from '../utils/formatDates';
 import { useFeeRemittances } from '../hooks/useFeeRemittances';
 import { denominationAbstractId, getDenominationAbstract, saveDenominationAbstract } from '../services/denominationAbstractService';
 import { getSMPBudget, saveSMPBudget } from '../services/smpBudgetService';
@@ -3835,7 +3837,7 @@ async function exportRemittanceDistPdf(dist: FeeDistRow[], label: string, academ
 function RemittanceModal({
   payee,
   academicYear,
-  existingPhases,
+  knownRemittances,
   editing,
   onClose,
   scope = 'main',
@@ -3843,18 +3845,46 @@ function RemittanceModal({
 }: {
   payee: RemittancePayee;
   academicYear: AcademicYear;
-  existingPhases: string[];
+  /** Remittances already loaded by the tracker (recorded in / belonging to the viewed year) */
+  knownRemittances: FeeRemittance[];
   editing?: FeeRemittance | null;
   onClose: () => void;
   scope?: RemittanceScope;
   heads?: { key: keyof GovHeadAmounts; label: string }[];
 }) {
-  const nextNum = existingPhases.reduce((max, ph) => {
-    const n = parseInt(ph);
-    return !isNaN(n) && n > max ? n : max;
-  }, 0) + 1;
+  // "Recorded in" year never changes on edit; "belongs to" = recorded year or up to 3 years back.
+  const recordedYear: AcademicYear = editing ? editing.academicYear : academicYear;
+  const yearOptions = useMemo(() => {
+    const list: AcademicYear[] = [recordedYear];
+    for (let i = 0; i < 3; i++) {
+      const prev = previousAcademicYear(list[list.length - 1]);
+      if (!prev) break;
+      list.push(prev);
+    }
+    if (editing?.forYear && !list.includes(editing.forYear)) list.push(editing.forYear);
+    return list;
+  }, [recordedYear, editing]);
+  const [forYear, setForYear] = useState<AcademicYear>(editing ? remittanceYear(editing) : academicYear);
 
-  const [phase,       setPhase]       = useState(editing ? editing.phase : `${ordinal(nextNum)} Phase`);
+  // Phases are numbered separately per belongs-to year. For a year other than the one
+  // already loaded, also read that year's tracker so its original phases are counted.
+  const { remittances: otherYearRemittances } = useFeeRemittances(forYear !== academicYear ? forYear : null, scope);
+  const nextNum = useMemo(() => {
+    const seen = new Set<string>();
+    let max = 0;
+    for (const r of [...knownRemittances, ...otherYearRemittances]) {
+      if (seen.has(r.id)) continue;
+      seen.add(r.id);
+      if (r.payee !== payee || remittanceYear(r) !== forYear || r.id === editing?.id) continue;
+      const n = parseInt(r.phase);
+      if (!isNaN(n) && n > max) max = n;
+    }
+    return max + 1;
+  }, [knownRemittances, otherYearRemittances, payee, forYear, editing]);
+
+  // null = follow the auto-suggestion (re-suggests when the year changes); a typed value sticks.
+  const [phaseInput,  setPhaseInput]  = useState<string | null>(editing ? editing.phase : null);
+  const phase = phaseInput ?? `${ordinal(nextNum)} Phase`;
   const [date,        setDate]        = useState(editing ? editing.date : new Date().toISOString().split('T')[0]);
   const [paymentMode, setPaymentMode] = useState<RemittanceMode>(editing ? editing.paymentMode : (payee === 'GOV' ? 'Online' : 'NEFT'));
   const [reference,   setReference]   = useState(editing ? editing.reference : '');
@@ -3920,7 +3950,8 @@ function RemittanceModal({
     setErr('');
     try {
       const payload = {
-        academicYear,
+        academicYear: recordedYear,
+        forYear,
         payee,
         phase: phase.trim(),
         date,
@@ -3971,10 +4002,24 @@ function RemittanceModal({
 
         {/* Body */}
         <div className="p-5 space-y-3 overflow-y-auto max-h-[70vh]">
+          <div>
+            <label className="text-xs font-semibold text-gray-500 block mb-0.5">Belongs to Academic Year</label>
+            <select className={inp} value={forYear} onChange={(e) => setForYear(e.target.value as AcademicYear)}>
+              {yearOptions.map((y) => (
+                <option key={y} value={y}>{y}{y === recordedYear ? ' (current)' : ' — previous year dues'}</option>
+              ))}
+            </select>
+            {forYear !== recordedYear && (
+              <p className="mt-1 text-[11px] text-amber-700">
+                Clears {forYear} dues — counted in the {forYear} tracker, not in {recordedYear}&apos;s balance.
+              </p>
+            )}
+          </div>
+
           <div className="grid grid-cols-2 gap-2">
             <div>
-              <label className="text-xs font-semibold text-gray-500 block mb-0.5">Phase</label>
-              <input className={inp} value={phase} onChange={(e) => setPhase(e.target.value)} placeholder="e.g. 1st Phase" />
+              <label className="text-xs font-semibold text-gray-500 block mb-0.5">Phase {forYear !== recordedYear && <span className="font-normal text-gray-400">({forYear})</span>}</label>
+              <input className={inp} value={phase} onChange={(e) => setPhaseInput(e.target.value)} placeholder="e.g. 1st Phase" />
             </div>
             <div>
               <label className="text-xs font-semibold text-gray-500 block mb-0.5">Date</label>
@@ -4130,6 +4175,66 @@ function govPayableFromDist(dist: FeeDistRow[]): GovHeadAmounts {
   };
 }
 
+const byPhaseNum = (a: FeeRemittance, b: FeeRemittance) => (parseInt(a.phase) || 999) - (parseInt(b.phase) || 999);
+
+/** Payment-log order: the viewed year's entries first (by phase), then other years newest-first. */
+function sortLogEntries<T extends FeeRemittance>(list: T[], viewYear: string): T[] {
+  return [...list].sort((a, b) => {
+    const ya = remittanceYear(a), yb = remittanceYear(b);
+    if (ya !== yb) {
+      if (ya === viewYear) return -1;
+      if (yb === viewYear) return 1;
+      return yb.localeCompare(ya);
+    }
+    return byPhaseNum(a, b) || a.date.localeCompare(b.date);
+  });
+}
+
+/** Year filter chips for a payment log — only shown when entries span more than one year. */
+function RemittanceYearChips({ entries, viewYear, value, onChange }: {
+  entries: FeeRemittance[];
+  viewYear: string;
+  value: string;
+  onChange: (v: string) => void;
+}) {
+  const years = [...new Set(entries.map(remittanceYear))].sort((a, b) => (a === viewYear ? -1 : b === viewYear ? 1 : b.localeCompare(a)));
+  if (years.length < 2) return null;
+  const chip = (key: string, label: string, list: FeeRemittance[]) => {
+    const active = value === key;
+    return (
+      <button
+        key={key}
+        type="button"
+        onClick={() => onChange(key)}
+        className={`inline-flex items-center gap-1.5 rounded-full border px-2.5 py-0.5 text-[11px] font-medium transition-colors cursor-pointer ${
+          active ? 'border-[#0F8B8D] bg-[#0F8B8D] text-white' : 'border-[#CDE7E7] bg-white text-[#0B6567] hover:bg-[#F2FAFA]'
+        }`}
+      >
+        {label}
+        <span className={`tabular-nums ${active ? 'text-white/85' : 'text-gray-400'}`}>{list.length} · {fmt(list.reduce((s, r) => s + r.amount, 0))}</span>
+      </button>
+    );
+  };
+  return (
+    <div className="flex flex-wrap items-center gap-1.5">
+      {chip('ALL', 'All years', entries)}
+      {years.map((y) => chip(y, y === viewYear ? `${y} (current)` : y, entries.filter((r) => remittanceYear(r) === y)))}
+    </div>
+  );
+}
+
+/** Small badge on a log row whose belongs-to / recorded year differs from the viewed tracker year. */
+function RemittanceYearBadge({ r, viewYear }: { r: FeeRemittance; viewYear: string }) {
+  const forYear = remittanceYear(r);
+  if (forYear !== viewYear) {
+    return <span className="shrink-0 whitespace-nowrap rounded-full border border-amber-300 bg-amber-50 px-2 py-0.5 text-[10.5px] font-medium text-amber-800" title={`Clears ${forYear} dues — not counted in ${viewYear}'s balance`}>for {forYear}</span>;
+  }
+  if (r.academicYear !== viewYear) {
+    return <span className="shrink-0 whitespace-nowrap rounded-full border border-sky-300 bg-sky-50 px-2 py-0.5 text-[10.5px] font-medium text-sky-800" title={`Recorded in the ${r.academicYear} tracker as a previous-year dues payment`}>paid in {r.academicYear}</span>;
+  }
+  return null;
+}
+
 /** Remount with `key={trackerTab}` so edit/delete-confirm state resets on payee switch. */
 function RemittanceTrackerPanel({
   scope,
@@ -4149,20 +4254,30 @@ function RemittanceTrackerPanel({
   pdfLabelPrefix?: string;
 }) {
   // ── Remittance tracker ────────────────────────────────────────────────────
+  // Loaded = recorded in this year + recorded later but belonging to this year.
   const { remittances } = useFeeRemittances((academicYear as AcademicYear) || null, scope);
 
-  const govRemittances = useMemo(
-    () => remittances.filter((r) => r.payee === 'GOV').sort((a, b) => (parseInt(a.phase) || 999) - (parseInt(b.phase) || 999)),
-    [remittances],
+  // Only payments that BELONG to this year count against this year's payable/balance.
+  const thisYearRemittances = useMemo(() => remittances.filter((r) => remittanceYear(r) === academicYear), [remittances, academicYear]);
+  // Recorded here but clearing an earlier year's dues — listed, never in this year's balance.
+  const prevDuesRemittances = useMemo(
+    () => remittances.filter((r) => r.academicYear === academicYear && remittanceYear(r) !== academicYear),
+    [remittances, academicYear],
   );
-  const svkRemittances = useMemo(
-    () => remittances.filter((r) => r.payee === 'SVK').sort((a, b) => (parseInt(a.phase) || 999) - (parseInt(b.phase) || 999)),
-    [remittances],
-  );
-  const smpRemittances = useMemo(
-    () => remittances.filter((r) => r.payee === 'SMP').sort((a, b) => (parseInt(a.phase) || 999) - (parseInt(b.phase) || 999)),
-    [remittances],
-  );
+  const prevDuesPaid = useMemo(() => {
+    const m = { GOV: 0, SVK: 0, SMP: 0 } as Record<RemittancePayee, number>;
+    for (const r of prevDuesRemittances) m[r.payee] += r.amount;
+    return m;
+  }, [prevDuesRemittances]);
+  const tabPrevDuesPaid = trackerTab === 'CONSOLIDATED' ? 0 : prevDuesPaid[trackerTab];
+  // Payment-log entries per payee (this year + previous-year dues), with a year filter.
+  const logFor = (payee: RemittancePayee) => sortLogEntries([...thisYearRemittances, ...prevDuesRemittances].filter((r) => r.payee === payee), academicYear);
+  const [logYear, setLogYear] = useState<string>('ALL');
+  const applyLogYear = <T extends FeeRemittance>(list: T[]) => (logYear === 'ALL' ? list : list.filter((r) => remittanceYear(r) === logYear));
+
+  const govRemittances = useMemo(() => thisYearRemittances.filter((r) => r.payee === 'GOV').sort(byPhaseNum), [thisYearRemittances]);
+  const svkRemittances = useMemo(() => thisYearRemittances.filter((r) => r.payee === 'SVK').sort(byPhaseNum), [thisYearRemittances]);
+  const smpRemittances = useMemo(() => thisYearRemittances.filter((r) => r.payee === 'SMP').sort(byPhaseNum), [thisYearRemittances]);
 
   const govPaidByHead = useMemo((): GovHeadAmounts => {
     const h = { ...EMPTY_GOV_HEADS };
@@ -4216,6 +4331,8 @@ function RemittanceTrackerPanel({
           {/* ── GOV panel ── */}
           {trackerTab === 'GOV' && (() => {
             const balance = grandTotals.gov - govTotalPaid;
+            const log      = logFor('GOV');
+            const shownLog = applyLogYear(log);
             return (
               <>
                 <div className="flex flex-col gap-4">
@@ -4238,6 +4355,12 @@ function RemittanceTrackerPanel({
                       <span className={`text-[13px] font-semibold tabular-nums ${c.color}`}>{fmt(c.value)}</span>
                     </div>
                   ))}
+                  {tabPrevDuesPaid > 0 && (
+                    <div className="inline-flex items-center gap-1.5 rounded-full border border-amber-300 bg-amber-50/70 px-3 py-[5px] whitespace-nowrap" title="Recorded this year against earlier years' dues — not part of this year's Paid/Balance">
+                      <span className="text-[10px] font-medium text-[#5B6371] uppercase tracking-wide">Prev-yr dues paid</span>
+                      <span className="text-[13px] font-semibold tabular-nums text-amber-800">{fmt(tabPrevDuesPaid)}</span>
+                    </div>
+                  )}
                 </div>
 
                 <div className="flex items-center gap-2 order-1">
@@ -4262,8 +4385,8 @@ function RemittanceTrackerPanel({
                         foot: ['Total', numPdf(grandTotals.gov), ...govPhases.map((ph) => numPdf(govPhaseMap.get(ph)?.total ?? 0)), balance === 0 ? 'Settled' : numPdf(balance)],
                       },
                       {
-                        head: ['Phase', 'Date', 'Mode', 'Reference', 'Remarks', 'Amount'],
-                        body: govRemittances.map((r) => [r.phase, r.date, r.paymentMode, r.reference || '-', r.remarks || '-', numPdf(r.amount)]),
+                        head: ['Phase', 'For Year', 'Date', 'Mode', 'Reference', 'Remarks', 'Amount'],
+                        body: shownLog.map((r) => [r.phase, remittanceYear(r), formatDmy(r.date), r.paymentMode, r.reference || '-', r.remarks || '-', numPdf(r.amount)]),
                       },
                     )}
                     className={BTN_GRAY}
@@ -4332,14 +4455,18 @@ function RemittanceTrackerPanel({
                 </div>
 
                 {/* Phase log */}
-                {govRemittances.length > 0 && (
+                {log.length > 0 && (
                   <div className="space-y-1.5">
-                    <p className="text-xs font-semibold uppercase text-gray-400">Payment Log</p>
-                    {govRemittances.map((r) => (
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <p className="text-xs font-semibold uppercase text-gray-400">Payment Log</p>
+                      <RemittanceYearChips entries={log} viewYear={academicYear} value={logYear} onChange={setLogYear} />
+                    </div>
+                    {shownLog.map((r) => (
                       <div key={r.id} className="flex items-center gap-2 text-sm px-3 py-1.5 rounded-lg bg-gray-50 border border-[#E3F1F1]">
                         <span className="font-semibold text-gray-700 shrink-0 whitespace-nowrap">{r.phase}</span>
-                        <span className="text-gray-500 shrink-0 whitespace-nowrap">{r.date}</span>
+                        <span className="text-gray-500 shrink-0 whitespace-nowrap">{formatDmy(r.date)}</span>
                         <span className="text-gray-400 shrink-0 whitespace-nowrap">{r.paymentMode}</span>
+                        <RemittanceYearBadge r={r} viewYear={academicYear} />
                         {(() => {
                           const count = getAttachments(r).length;
                           if (count === 0) return null;
@@ -4391,6 +4518,8 @@ function RemittanceTrackerPanel({
             const payable    = isSVK ? grandTotals.svk : grandTotals.smp;
             const balance    = payable - paid;
             const label      = isSVK ? 'SVK' : 'SMP';
+            const log        = logFor(trackerTab);
+            const shownLog   = applyLogYear(log);
             const phases     = [...new Set(rem.map((r) => r.phase))].sort((a, b) => (parseInt(a) || 999) - (parseInt(b) || 999));
             const phaseTotals = new Map(phases.map((ph) => [ph, rem.filter((r) => r.phase === ph).reduce((s, r) => s + r.amount, 0)]));
             return (
@@ -4415,6 +4544,12 @@ function RemittanceTrackerPanel({
                       <span className={`text-[13px] font-semibold tabular-nums ${c.color}`}>{fmt(c.value)}</span>
                     </div>
                   ))}
+                  {tabPrevDuesPaid > 0 && (
+                    <div className="inline-flex items-center gap-1.5 rounded-full border border-amber-300 bg-amber-50/70 px-3 py-[5px] whitespace-nowrap" title="Recorded this year against earlier years' dues — not part of this year's Paid/Balance">
+                      <span className="text-[10px] font-medium text-[#5B6371] uppercase tracking-wide">Prev-yr dues paid</span>
+                      <span className="text-[13px] font-semibold tabular-nums text-amber-800">{fmt(tabPrevDuesPaid)}</span>
+                    </div>
+                  )}
                 </div>
 
                 <div className="flex items-center gap-2 order-1">
@@ -4438,8 +4573,8 @@ function RemittanceTrackerPanel({
                         ]],
                       },
                       {
-                        head: ['Phase', 'Date', 'Mode', 'Reference', 'Remarks', 'Amount'],
-                        body: rem.map((r) => [r.phase, r.date, r.paymentMode, r.reference || '-', r.remarks || '-', numPdf(r.amount)]),
+                        head: ['Phase', 'For Year', 'Date', 'Mode', 'Reference', 'Remarks', 'Amount'],
+                        body: shownLog.map((r) => [r.phase, remittanceYear(r), formatDmy(r.date), r.paymentMode, r.reference || '-', r.remarks || '-', numPdf(r.amount)]),
                       },
                     )}
                     className={BTN_GRAY}
@@ -4483,14 +4618,18 @@ function RemittanceTrackerPanel({
                   </table>
                 </div>
 
-                {rem.length > 0 && (
+                {log.length > 0 && (
                   <div className="space-y-1.5">
-                    <p className="text-xs font-semibold uppercase text-gray-400">Payment Log</p>
-                    {rem.map((r) => (
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <p className="text-xs font-semibold uppercase text-gray-400">Payment Log</p>
+                      <RemittanceYearChips entries={log} viewYear={academicYear} value={logYear} onChange={setLogYear} />
+                    </div>
+                    {shownLog.map((r) => (
                       <div key={r.id} className="flex items-center gap-2 text-sm px-3 py-1.5 rounded-lg bg-gray-50 border border-[#E3F1F1]">
                         <span className="font-semibold text-gray-700 shrink-0 whitespace-nowrap">{r.phase}</span>
-                        <span className="text-gray-500 shrink-0 whitespace-nowrap">{r.date}</span>
+                        <span className="text-gray-500 shrink-0 whitespace-nowrap">{formatDmy(r.date)}</span>
                         <span className="text-gray-400 shrink-0 whitespace-nowrap">{r.paymentMode}</span>
+                        <RemittanceYearBadge r={r} viewYear={academicYear} />
                         {(() => {
                           const count = getAttachments(r).length;
                           if (count === 0) return null;
@@ -4546,11 +4685,12 @@ function RemittanceTrackerPanel({
               { label: 'SMP',             payable: grandTotals.smp, paid: smpPaid,      color: 'text-green-700',  bg: 'bg-green-50',  border: 'border-green-200'  },
             ];
 
-            const allRemittances = [
-              ...govRemittances.map((r) => ({ ...r, payeeLabel: 'Govt' })),
-              ...svkRemittances.map((r) => ({ ...r, payeeLabel: 'SVK'  })),
-              ...smpRemittances.map((r) => ({ ...r, payeeLabel: 'SMP'  })),
-            ].sort((a, b) => a.date.localeCompare(b.date));
+            const PAYEE_LABEL: Record<RemittancePayee, string> = { GOV: 'Govt', SVK: 'SVK', SMP: 'SMP' };
+            const logAll = [...thisYearRemittances, ...prevDuesRemittances]
+              .map((r) => ({ ...r, payeeLabel: PAYEE_LABEL[r.payee] }))
+              .sort((a, b) => a.date.localeCompare(b.date));
+            const allRemittances = applyLogYear(logAll);
+            const prevDuesTotal  = prevDuesPaid.GOV + prevDuesPaid.SVK + prevDuesPaid.SMP;
 
             return (
               <>
@@ -4570,6 +4710,7 @@ function RemittanceTrackerPanel({
                       border: totalBalance > 0 ? 'border-amber-200' : totalBalance < 0 ? 'border-red-300' : 'border-emerald-200',
                     },
                     { label: 'Entries', value: allRemittances.length as unknown as number, color: 'text-blue-700', bg: 'bg-blue-50', border: 'border-blue-200', isCount: true },
+                    ...(prevDuesTotal > 0 ? [{ label: 'Prev-yr dues paid', value: prevDuesTotal, color: 'text-amber-800', bg: 'bg-amber-50/70', border: 'border-amber-300' }] : []),
                   ].map((c) => (
                     <div key={c.label} className={`inline-flex items-center gap-1.5 rounded-full border ${c.border} ${c.bg} px-3 py-[5px] whitespace-nowrap`}>
                       <span className="text-[10px] font-medium text-[#5B6371] uppercase tracking-wide">{c.label}</span>
@@ -4592,8 +4733,8 @@ function RemittanceTrackerPanel({
                         foot: ['Grand Total', numPdf(totalPayable), numPdf(totalPaid), totalBalance === 0 ? 'Settled' : numPdf(totalBalance)],
                       },
                       {
-                        head: ['Payee', 'Phase', 'Date', 'Mode', 'Reference', 'Remarks', 'Amount'],
-                        body: allRemittances.map((r) => [r.payeeLabel, r.phase, r.date, r.paymentMode, r.reference || '-', r.remarks || '-', numPdf(r.amount)]),
+                        head: ['Payee', 'Phase', 'For Year', 'Date', 'Mode', 'Reference', 'Remarks', 'Amount'],
+                        body: allRemittances.map((r) => [r.payeeLabel, r.phase, remittanceYear(r), formatDmy(r.date), r.paymentMode, r.reference || '-', r.remarks || '-', numPdf(r.amount)]),
                       },
                     )}
                     className={BTN_GRAY}
@@ -4645,9 +4786,12 @@ function RemittanceTrackerPanel({
                 </div>
 
                 {/* Combined payment log */}
-                {allRemittances.length > 0 && (
+                {logAll.length > 0 && (
                   <div className="space-y-1.5">
-                    <p className="text-xs font-semibold uppercase text-gray-400">All Payments — Chronological</p>
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <p className="text-xs font-semibold uppercase text-gray-400">All Payments — Chronological</p>
+                      <RemittanceYearChips entries={logAll} viewYear={academicYear} value={logYear} onChange={setLogYear} />
+                    </div>
                     {allRemittances.map((r) => (
                       <div key={r.id} className="flex items-center gap-2 text-sm px-3 py-1.5 rounded-lg bg-gray-50 border border-[#E3F1F1]">
                         <span className={`text-xs font-bold shrink-0 px-1.5 py-0.5 rounded ${
@@ -4656,8 +4800,9 @@ function RemittanceTrackerPanel({
                                                     'bg-green-100 text-green-700'
                         }`}>{r.payeeLabel}</span>
                         <span className="font-semibold text-gray-700 shrink-0 whitespace-nowrap">{r.phase}</span>
-                        <span className="text-gray-500 shrink-0 whitespace-nowrap">{r.date}</span>
+                        <span className="text-gray-500 shrink-0 whitespace-nowrap">{formatDmy(r.date)}</span>
                         <span className="text-gray-400 shrink-0 whitespace-nowrap">{r.paymentMode}</span>
+                        <RemittanceYearBadge r={r} viewYear={academicYear} />
                         {(() => {
                           const count = getAttachments(r).length;
                           if (count === 0) return null;
@@ -4673,7 +4818,7 @@ function RemittanceTrackerPanel({
                   </div>
                 )}
 
-                {allRemittances.length === 0 && (
+                {logAll.length === 0 && (
                   <p className="text-sm text-gray-400 text-center py-4">No remittances recorded yet.</p>
                 )}
 </div>
@@ -4689,11 +4834,7 @@ function RemittanceTrackerPanel({
         <RemittanceModal
           payee={trackerTab}
           academicYear={academicYear as AcademicYear}
-          existingPhases={
-            trackerTab === 'GOV' ? govPhases :
-            trackerTab === 'SVK' ? svkRemittances.map((r) => r.phase) :
-                                   smpRemittances.map((r) => r.phase)
-          }
+          knownRemittances={remittances}
           editing={editingRemittance}
           onClose={() => { setShowModal(false); setEditingRemittance(null); }}
           scope={scope}

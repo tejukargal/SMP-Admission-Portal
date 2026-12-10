@@ -24,12 +24,36 @@ export function subscribeFeeRemittances(
   onError: (err: Error) => void,
   scope: RemittanceScope = 'main',
 ): Unsubscribe {
-  const q = query(collection(db, COLLECTIONS[scope]), where('academicYear', '==', academicYear));
-  return onSnapshot(
-    q,
-    (snap) => onData(snap.docs.map((d) => ({ id: d.id, ...d.data() } as FeeRemittance))),
+  // A year's tracker shows payments RECORDED in that year plus payments recorded in a
+  // later year that BELONG to it (forYear) — two equality listeners merged by doc id.
+  const col = collection(db, COLLECTIONS[scope]);
+  let recorded: FeeRemittance[] | null = null;
+  let belonging: FeeRemittance[] | null = null;
+  const emit = () => {
+    if (!recorded || !belonging) return;
+    const byId = new Map<string, FeeRemittance>();
+    for (const r of recorded)  byId.set(r.id, r);
+    for (const r of belonging) byId.set(r.id, r);
+    onData([...byId.values()]);
+  };
+  const toList = (docs: { id: string; data: () => unknown }[]) =>
+    docs.map((d) => ({ id: d.id, ...(d.data() as object) } as FeeRemittance));
+  const unsubA = onSnapshot(
+    query(col, where('academicYear', '==', academicYear)),
+    (snap) => { recorded = toList(snap.docs); emit(); },
     onError,
   );
+  const unsubB = onSnapshot(
+    query(col, where('forYear', '==', academicYear)),
+    (snap) => { belonging = toList(snap.docs); emit(); },
+    onError,
+  );
+  return () => { unsubA(); unsubB(); };
+}
+
+/** The academic year whose dues a remittance clears. */
+export function remittanceYear(r: Pick<FeeRemittance, 'academicYear' | 'forYear'>): AcademicYear {
+  return r.forYear ?? r.academicYear;
 }
 
 async function uploadChallan(path: string, file: File): Promise<GovHeadChallan> {
