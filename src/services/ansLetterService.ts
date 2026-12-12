@@ -1,6 +1,6 @@
-import { doc, getDoc, updateDoc, arrayUnion } from 'firebase/firestore';
+import { doc, getDoc, updateDoc, arrayUnion, deleteField } from 'firebase/firestore';
 import { db } from '../config/firebase';
-import type { AnsLetterRecord, AnsLetterStatus } from '../types';
+import type { AnsLetterRecord, AnsLetterStatus, AnsMark, AnsSemester } from '../types';
 
 function makeId(): string {
   return `${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 8)}`;
@@ -46,4 +46,30 @@ export async function getAnsRecordsByStudent(studentId: string): Promise<AnsLett
   const snap = await getDoc(doc(db, 'students', studentId));
   const history = (snap.data() as { ansHistory?: AnsLetterRecord[] } | undefined)?.ansHistory ?? [];
   return [...history].sort((a, b) => b.issuedAt.localeCompare(a.issuedAt));
+}
+
+// ── ANS semester tags (not qualified for a semester exam) ───────────────────
+
+async function readAnsMarks(studentId: string): Promise<AnsMark[]> {
+  const snap = await getDoc(doc(db, 'students', studentId));
+  return (snap.data() as { ansMarks?: AnsMark[] } | undefined)?.ansMarks ?? [];
+}
+
+/** Tag the enrollment doc as ANS for one semester (replaces any earlier tag for that semester). */
+export async function markAnsSemester(studentId: string, mark: AnsMark): Promise<void> {
+  const clean: AnsMark = { semester: mark.semester, markedAt: mark.markedAt, markedBy: mark.markedBy };
+  if (mark.markedByName) clean.markedByName = mark.markedByName;
+  if (mark.remark?.trim()) clean.remark = mark.remark.trim();
+  const others = (await readAnsMarks(studentId)).filter((m) => m.semester !== mark.semester);
+  const ansMarks = [...others, clean].sort((a, b) => a.semester - b.semester);
+  // No updatedAt bump: the Students page "Recently Enrolled" box keys off updatedAt === today.
+  await updateDoc(doc(db, 'students', studentId), { ansMarks });
+}
+
+/** Remove the ANS tag for one semester. */
+export async function clearAnsSemester(studentId: string, semester: AnsSemester): Promise<void> {
+  const remaining = (await readAnsMarks(studentId)).filter((m) => m.semester !== semester);
+  await updateDoc(doc(db, 'students', studentId), {
+    ansMarks: remaining.length ? remaining : deleteField(),
+  });
 }

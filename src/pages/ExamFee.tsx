@@ -6,6 +6,7 @@ import { saveExamFeeRecords } from '../services/examFeeService';
 import { exportExamFeePdf } from '../utils/examFeePdf';
 import { exportFeeStatsPdf } from '../utils/feeStatsPdf';
 import type { Student, Course, Year, Gender, AcademicYear, AdmType, AdmCat, Category } from '../types';
+import { ANS_HEX, ansSemesters, hasAns } from '../utils/ansSemester';
 
 const COURSES: Course[] = ['CE', 'ME', 'EC', 'CS', 'EE'];
 const YEARS: Year[] = ['1ST YEAR', '2ND YEAR', '3RD YEAR'];
@@ -637,10 +638,19 @@ export function ExamFee() {
                       />
                     </td>
                     <td className="px-3 py-2 font-medium text-gray-900 w-52 max-w-[208px]">
-                      <div className="truncate" title={student.studentNameSSLC}>
-                        {student.studentNameSSLC}
+                      <div className="flex items-center gap-1.5 min-w-0">
+                        <span className="truncate" title={student.studentNameSSLC}>{student.studentNameSSLC}</span>
+                        {hasAns(student) && (
+                          <span
+                            className="shrink-0 inline-flex items-center rounded-full border px-1.5 py-[2px] text-[10px] font-semibold leading-none whitespace-nowrap"
+                            style={{ color: ANS_HEX, borderColor: `${ANS_HEX}73`, background: `${ANS_HEX}12` }}
+                            title={`Not qualified for ${ansSemesters(student).map((n) => `Sem ${n}`).join(' & ')} exam — attendance not satisfactory`}
+                          >
+                            ⚠ ANS · {ansSemesters(student).map((n) => `Sem ${n}`).join(', ')}
+                          </span>
+                        )}
                         {isSavedDifferent && (
-                          <span className="ml-1.5 inline-block w-1.5 h-1.5 rounded-full bg-orange-400 align-middle" title="Unsaved change" />
+                          <span className="shrink-0 inline-block w-1.5 h-1.5 rounded-full bg-orange-400" title="Unsaved change" />
                         )}
                       </div>
                     </td>

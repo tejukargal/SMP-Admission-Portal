@@ -46,6 +46,7 @@ import type {
 } from '../../types';
 import { REQUIRED_DOCS, SMP_FEE_HEADS } from '../../types';
 import { isDiscontinued } from '../../utils/studentStatus';
+import { ANS_HEX, ansMarksOf, formatAnsDate, semestersForYear } from '../../utils/ansSemester';
 import {
   sumSMPRecord, calcRecordTotal, calcEffectiveFine, calcAllotted, effectiveValues,
   type YearData,
@@ -1187,6 +1188,34 @@ const ANS_STATUS_COLOR: Record<AnsLetterStatus, string> = {
 
 const ANS_TINT = '#EA580C';
 
+/** ANS semester tags on this enrollment (not qualified for that semester's exam). */
+function AnsSemesterBlock({ student }: { student: Student }) {
+  const marks = ansMarksOf(student);
+  return (
+    <div className="px-5 pt-4">
+      <div className="rounded-xl border px-3.5 py-3" style={{ borderColor: `${ANS_HEX}40`, background: `${ANS_HEX}0A` }}>
+        <p className="text-[10px] font-semibold uppercase tracking-[0.6px]" style={{ color: ANS_HEX }}>
+          ANS — Not qualified for semester exam · {student.academicYear}
+        </p>
+        {marks.length === 0 ? (
+          <p className="mt-1.5 text-[12.5px] text-[#5B6371]">No ANS semesters — regular for {semestersForYear(student.year)?.map((n) => `Sem ${n}`).join(' & ') ?? 'this year'}.</p>
+        ) : (
+          <ul className="mt-2 space-y-1.5">
+            {marks.map((m) => (
+              <li key={m.semester} className="flex items-center gap-2 flex-wrap text-[12px]">
+                <LinePill value={`ANS · Sem ${m.semester}`} color={ANS_HEX} />
+                <span className="text-[#4B5068]">marked {formatAnsDate(m.markedAt)}</span>
+                {m.markedByName && <span className="text-[#8A93A3]">by {m.markedByName}</span>}
+                {m.remark && <span className="text-[#262B35] font-medium">· {m.remark}</span>}
+              </li>
+            ))}
+          </ul>
+        )}
+      </div>
+    </div>
+  );
+}
+
 function AnsHistoryTab({ student, records, loading }: { student: Student; records: AnsLetterRecord[]; loading: boolean }) {
   const theme = useModalTheme(STUDENT_DEFAULT_THEME);
   const [previewing, setPreviewing] = useState(false);
@@ -1195,16 +1224,21 @@ function AnsHistoryTab({ student, records, loading }: { student: Student; record
 
   if (records.length === 0) {
     return (
+      <>
+      <AnsSemesterBlock student={student} />
       <EmptyState
         color={ANS_TINT}
         icon={Ico.big(<><rect x="2" y="4" width="20" height="16" rx="2"/><path d="M22 6l-10 7L2 6"/></>)}
         title="No ANS Letters Issued"
         subtitle="Attendance-shortage intimation letters will appear here once generated for this student."
       />
+      </>
     );
   }
 
   return (
+    <>
+    <AnsSemesterBlock student={student} />
     <div className="px-5 py-4 space-y-3" style={{ animation: 'content-enter 0.26s ease-out' }}>
       {/* Summary bar */}
       <div className="flex items-center justify-between">
@@ -1251,6 +1285,7 @@ function AnsHistoryTab({ student, records, loading }: { student: Student; record
         <AnsLetterPreviewModal student={student} onClose={() => setPreviewing(false)} readOnly />
       )}
     </div>
+    </>
   );
 }
 
@@ -2408,7 +2443,7 @@ export function StudentDetailModal({ student, onClose, defaultTab = 'profile', t
     { id: 'tc',        label: 'TC History' },
     { id: 'pc',        label: 'PC History' },
     { id: 'results',   label: 'Results' },
-    { id: 'ans',       label: 'ANS Letters' },
+    { id: 'ans',       label: 'ANS' },
     ...(student.admCat === 'SNQ' || student.admissionStatus === 'CANCELLED' || refundRecords.length > 0 || role === 'admin'
       ? [{ id: 'refund' as Tab, label: 'Refund' }]
       : []),

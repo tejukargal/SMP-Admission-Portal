@@ -25,11 +25,14 @@ import { MissingDocsModal } from '../components/documents/MissingDocsModal';
 import { AllottedCategoryModal } from '../components/common/AllottedCategoryModal';
 import { SnqRefundModal } from '../components/common/SnqRefundModal';
 import { DiscontinueStudentModal } from '../components/student/DiscontinueStudentModal';
+import { MarkAnsModal } from '../components/student/MarkAnsModal';
+import { ANS_HEX, ALL_ANS_SEMESTERS, ansSemesters, ansShortLabel, ansTooltip, hasAns } from '../utils/ansSemester';
 import { Modal } from '../components/common/Modal';
 import { FileCountBadge } from '../components/student/FileCountBadge';
 import { useStudentFileCounts } from '../hooks/useStudentFiles';
 import { studentFileOwnerKey } from '../services/studentFileService';
 import type { Student, Course, Year, Gender, AcademicYear, AdmType, AdmCat, Category } from '../types';
+import type { TCRecord } from '../services/tcService';
 import { PageSpinner } from '../components/common/PageSpinner';
 
 const PAGE_SIZE = 100;
@@ -63,6 +66,11 @@ const CATEGORY_COLOR: Record<string, string> = {
 };
 const GENDER_COLOR: Record<string, string> = { BOY: '#0EA5E9', GIRL: '#EC4899' };
 const STATUS_COLOR: Record<string, string> = { CONFIRMED: MINT, CANCELLED: CORAL };
+const TC_HEX = '#D9467A'; // same as the Dashboard search "TC Issued" chip
+
+// tcHistory lives on the student doc (tcService.saveTcRecord) but isn't on the Student type.
+const tcRecordsOf = (s: Student): TCRecord[] => (s as Student & { tcHistory?: TCRecord[] }).tcHistory ?? [];
+const hasTc = (s: Student) => tcRecordsOf(s).length > 0;
 
 /** Accent colour deepened for use as text on a light background. */
 const inkOf = (c: string) => `color-mix(in srgb, ${c} 72%, #000)`;
@@ -195,6 +203,9 @@ export function Students() {
     categoryFilter,
     admTypeFilter,
     admCatFilter,
+    ansOnly,
+    ansSemFilter,
+    tcOnly,
     visibleCount,
   } = studentsFilters;
 
@@ -205,6 +216,11 @@ export function Students() {
   function setCategoryFilter(v: Category[]) { setStudentsFilters({ categoryFilter: v }); }
   function setAdmTypeFilter(v: AdmType[]) { setStudentsFilters({ admTypeFilter: v }); }
   function setAdmCatFilter(v: AdmCat[]) { setStudentsFilters({ admCatFilter: v }); }
+  function setAnsSemFilter(v: string[]) { setStudentsFilters({ ansSemFilter: v }); }
+  function toggleAnsOnly() {
+    // Turning the chip off also drops any semester picks, which imply ANS-only.
+    setStudentsFilters(ansOnly || ansSemFilter.length ? { ansOnly: false, ansSemFilter: [] } : { ansOnly: true });
+  }
   function toggleYearFilter(yr: Year) {
     setYearFilter(yearFilter.includes(yr) ? yearFilter.filter((y) => y !== yr) : [...yearFilter, yr]);
   }
@@ -299,6 +315,7 @@ export function Students() {
   const [transferOutPolytechnicInput, setTransferOutPolytechnicInput] = useState('');
   const [savingTransferOut, setSavingTransferOut] = useState(false);
   const [discontinueStudent, setDiscontinueStudent] = useState<Student | null>(null);
+  const [ansMarkStudent, setAnsMarkStudent] = useState<Student | null>(null);
 
   async function handleClearTransferOut(student: Student) {
     setContextMenu(null);
@@ -354,6 +371,9 @@ export function Students() {
     if (categoryFilter.length)  result = result.filter((s) => categoryFilter.includes(s.category));
     if (admTypeFilter.length)   result = result.filter((s) => admTypeFilter.includes(s.admType));
     if (admCatFilter.length)    result = result.filter((s) => admCatFilter.includes(s.admCat));
+    if (ansSemFilter.length)    result = result.filter((s) => ansSemesters(s).some((n) => ansSemFilter.includes(String(n))));
+    else if (ansOnly)           result = result.filter((s) => hasAns(s));
+    if (tcOnly)                 result = result.filter(hasTc);
     if (debouncedSearch) {
       const search = debouncedSearch.trim().toUpperCase();
       result = result.filter((s) => {
@@ -381,7 +401,7 @@ export function Students() {
       if (c !== 0) return c;
       return a.studentNameSSLC.localeCompare(b.studentNameSSLC);
     });
-  }, [allStudents, courseFilter, yearFilter, genderFilter, categoryFilter, admTypeFilter, admCatFilter, debouncedSearch, sortByRecent, firstPaymentByStudent]);
+  }, [allStudents, courseFilter, yearFilter, genderFilter, categoryFilter, admTypeFilter, admCatFilter, ansOnly, ansSemFilter, tcOnly, debouncedSearch, sortByRecent, firstPaymentByStudent]);
 
   useEffect(() => {
     setVisibleCount(PAGE_SIZE);
@@ -396,11 +416,13 @@ export function Students() {
 
   const hasActiveFilters =
     !!searchTerm || courseFilter.length > 0 || yearFilter.length > 0 || genderFilter.length > 0 ||
-    categoryFilter.length > 0 || admTypeFilter.length > 0 || admCatFilter.length > 0;
+    categoryFilter.length > 0 || admTypeFilter.length > 0 || admCatFilter.length > 0 ||
+    ansOnly || ansSemFilter.length > 0 || tcOnly;
 
   const hasNonSearchFilters =
     courseFilter.length > 0 || yearFilter.length > 0 || genderFilter.length > 0 ||
-    categoryFilter.length > 0 || admTypeFilter.length > 0 || admCatFilter.length > 0;
+    categoryFilter.length > 0 || admTypeFilter.length > 0 || admCatFilter.length > 0 ||
+    ansSemFilter.length > 0;
 
   useEffect(() => {
     if (hasNonSearchFilters) setShowFilters(true);
@@ -417,11 +439,16 @@ export function Students() {
     if (!confirmed.length) return null;
     const yearCount: Record<string, number> = {};
     const courseCount: Record<string, number> = {};
+    let ansCount = 0;
+    let tcCount = 0;
     for (const s of confirmed) {
       yearCount[s.year] = (yearCount[s.year] ?? 0) + 1;
       courseCount[s.course] = (courseCount[s.course] ?? 0) + 1;
+      if (hasAns(s)) ansCount++;
+      if (hasTc(s)) tcCount++;
     }
-    return { yearCount, courseCount, total: confirmed.length };
+    // ANS is tracking only — ansCount is informational and never reduces total.
+    return { yearCount, courseCount, ansCount, tcCount, total: confirmed.length };
   }, [allStudents]);
 
   const todayStr = useMemo(() => {
@@ -432,6 +459,8 @@ export function Students() {
   const recentlyEnrolled = useMemo(() => {
     return allStudents
       .filter(s => s.admissionStatus === 'CONFIRMED' && !isWPStudent(s) && s.updatedAt.startsWith(todayStr))
+      // Early ANS saves bumped updatedAt — an ANS mark is not an enrollment, so skip those.
+      .filter(s => !(s.ansMarks ?? []).some((m) => Math.abs(Date.parse(s.updatedAt) - Date.parse(m.markedAt)) < 10_000))
       .slice()
       .sort((a, b) => b.updatedAt.localeCompare(a.updatedAt))
       .slice(0, 2);
@@ -560,6 +589,7 @@ export function Students() {
   const filterSig = [
     debouncedSearch, courseFilter.join(','), yearFilter.join(','), genderFilter.join(','),
     categoryFilter.join(','), admTypeFilter.join(','), admCatFilter.join(','), String(sortByRecent),
+    String(ansOnly), ansSemFilter.join(','), String(tcOnly),
   ].join('|');
   // Animate from the first filter change onward — including Clear, which
   // returns to the initial signature — but not on the initial page load.
@@ -668,6 +698,39 @@ export function Students() {
                 <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.6" strokeLinecap="round" strokeLinejoin="round"><polyline points="15 18 9 12 15 6"/></svg>
               </button>
               <div ref={chipScrollRef} className="flex items-center gap-1.5 overflow-x-auto no-scrollbar min-w-0 flex-1 py-1">
+
+                {/* Quick tag filters — TC issued / ANS (tracking only; counts unchanged) */}
+                {(() => {
+                  const tcSel = tcOnly;
+                  const ansSel = ansOnly || ansSemFilter.length > 0;
+                  const cls = (dim: boolean) => `shrink-0 inline-flex items-center gap-1.5 rounded-full border px-3 py-[6px] text-[11px] font-medium whitespace-nowrap transition-all duration-150 cursor-pointer active:scale-[0.97] hover:brightness-[0.97] ${dim ? 'opacity-[0.5] hover:opacity-100' : ''}`;
+                  return (
+                    <>
+                      <button
+                        onClick={() => setStudentsFilters({ tcOnly: !tcOnly })}
+                        className={cls(stats.tcCount === 0 && !tcSel)}
+                        style={chipStyle(TC_HEX, tcSel)}
+                        title="Students with a Transfer Certificate issued"
+                      >
+                        {!tcSel && <span className="w-1.5 h-1.5 rounded-full shrink-0" style={{ background: TC_HEX }} />}
+                        <span>TC</span>
+                        <AnimNum value={stats.tcCount} />
+                      </button>
+                      <button
+                        onClick={toggleAnsOnly}
+                        className={cls(stats.ansCount === 0 && !ansSel)}
+                        style={chipStyle(ANS_HEX, ansSel)}
+                        title="Students marked ANS (attendance not satisfactory) for any semester — tracking only"
+                      >
+                        {!ansSel && <span className="w-1.5 h-1.5 rounded-full shrink-0" style={{ background: ANS_HEX }} />}
+                        <span>ANS</span>
+                        <AnimNum value={stats.ansCount} />
+                      </button>
+                    </>
+                  );
+                })()}
+
+                <span className="w-1 h-1 rounded-full bg-[#BBD7EC] shrink-0 mx-0.5" />
 
                 {/* Study-year chips */}
                 {YEARS.map((yr) => {
@@ -884,6 +947,13 @@ export function Students() {
                       { value: 'OTHERS', label: 'OTHERS' },
                     ]}
                   />
+                  <MultiSelectFilterDropdown<string>
+                    tone="ocean"
+                    value={ansSemFilter}
+                    onChange={setAnsSemFilter}
+                    placeholder="ANS Sem"
+                    options={ALL_ANS_SEMESTERS.map((n) => ({ value: String(n), label: `SEM ${n}` }))}
+                  />
                 </div>
               </div>
             </div>
@@ -1088,6 +1158,26 @@ export function Students() {
                       <RingAvatar name={student.studentNameSSLC} course={student.course} />
                       <span className="text-[12.5px] font-medium text-[#075E93] truncate min-w-0" title={student.studentNameSSLC}>{student.studentNameSSLC}</span>
                       <FileCountBadge count={fileCounts.get(studentFileOwnerKey(student))} onClick={() => openDetail(student, 'files')} />
+                      {/* Tags sit beside the name; the name truncates so column widths never change. */}
+                      {(() => {
+                        const tcs = tcRecordsOf(student);
+                        if (!tcs.length) return null;
+                        const main = tcs.find((t) => !t.isDuplicate) ?? tcs[0];
+                        return (
+                          <span className="shrink-0">
+                            <LinePill
+                              value="TC"
+                              color={TC_HEX}
+                              title={['Transfer Certificate issued', main.tcNumber && `TC No: ${main.tcNumber}`, main.issuedAt && `Issued on: ${new Date(main.issuedAt).toLocaleDateString('en-IN', { day: '2-digit', month: 'short', year: 'numeric' })}`, main.dateOfLeaving && `Date of leaving: ${main.dateOfLeaving}`].filter(Boolean).join('\n')}
+                            />
+                          </span>
+                        );
+                      })()}
+                      {hasAns(student) && (
+                        <span className="shrink-0">
+                          <LinePill value={ansShortLabel(student)} color={ANS_HEX} title={ansTooltip(student)} />
+                        </span>
+                      )}
                     </div>
                   </td>
                   <td className={TD_NUM}>{student.regNumber || '—'}</td>
@@ -1302,6 +1392,22 @@ export function Students() {
               </span>
               ANS Letter
             </button>
+            {contextMenu.student.admissionStatus === 'CONFIRMED' && (
+              <button
+                className={MENU_ITEM}
+                onClick={() => { setAnsMarkStudent(contextMenu.student); setContextMenu(null); }}
+              >
+                <span className={`${MENU_ICON} group-hover:bg-[#C2410C]/10 group-hover:text-[#C2410C]`}>
+                  <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><rect x="3" y="4" width="18" height="18" rx="2"/><line x1="16" y1="2" x2="16" y2="6"/><line x1="8" y1="2" x2="8" y2="6"/><line x1="3" y1="10" x2="21" y2="10"/><line x1="10" y1="14" x2="14" y2="18"/><line x1="14" y1="14" x2="10" y2="18"/></svg>
+                </span>
+                <span>Mark ANS…</span>
+                {hasAns(contextMenu.student) && (
+                  <span className="ml-auto">
+                    <LinePill value={ansSemesters(contextMenu.student).map((n) => `Sem ${n}`).join(', ')} color={ANS_HEX} />
+                  </span>
+                )}
+              </button>
+            )}
             <button
               className={MENU_ITEM}
               onClick={() => { setAdmOrderStudent(contextMenu.student); setContextMenu(null); }}
@@ -1424,6 +1530,14 @@ export function Students() {
       <PrintProfileModal
         student={printProfileStudent}
         onClose={() => setPrintProfileStudent(null)}
+      />
+    )}
+
+    {ansMarkStudent && (
+      <MarkAnsModal
+        student={ansMarkStudent}
+        onClose={() => setAnsMarkStudent(null)}
+        onSaved={(msg) => { refetch(); setToastMsg(msg); }}
       />
     )}
 

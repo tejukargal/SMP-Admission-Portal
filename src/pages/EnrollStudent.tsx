@@ -849,7 +849,7 @@ export function EnrollStudent() {
     if (!reEnrollStudent || !reEnrollTargetYear || !reEnrollAcademicYear) return;
     const { id: _id, createdAt: _c, updatedAt: _u,
             meritNumber: _m, applicationNumber: _a,
-            allottedCategory: _ac, ...rest } = reEnrollStudent;
+            allottedCategory: _ac, ansMarks: _ans, ...rest } = reEnrollStudent; // ANS tags belong to the old year only
     const dob = rest.dateOfBirth?.match(/^\d{4}-\d{2}-\d{2}$/)
       ? rest.dateOfBirth.split('-').reverse().join('/')
       : rest.dateOfBirth;
@@ -1041,8 +1041,10 @@ export function EnrollStudent() {
     if (!editId) return;
 
     function applyStudentData(student: Student) {
+      // ansMarks is managed only by ansLetterService — never round-trip it through the form,
+      // or an edit save would write back a stale copy over a newer ANS tag.
       // eslint-disable-next-line @typescript-eslint/no-unused-vars
-      const { id: _id, createdAt: _c, updatedAt: _u, motherMobile: _mm, ...rest } = student as Student & { motherMobile?: string };
+      const { id: _id, createdAt: _c, updatedAt: _u, motherMobile: _mm, ansMarks: _ans, ...rest } = student as Student & { motherMobile?: string };
       if (rest.dateOfBirth && /^\d{4}-\d{2}-\d{2}$/.test(rest.dateOfBirth)) {
         const [y, m, d] = rest.dateOfBirth.split('-');
         rest.dateOfBirth = `${d}/${m}/${y}`;

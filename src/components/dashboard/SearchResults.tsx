@@ -13,6 +13,7 @@ import {
 import { FileCountBadge } from '../student/FileCountBadge';
 import { studentFileOwnerKey } from '../../services/studentFileService';
 import { isWPStudent } from '../../utils/wpStudent';
+import { ANS_HEX, ansMarksOf, ansShortLabel, ansTooltip, formatAnsDate, hasAns } from '../../utils/ansSemester';
 import { STUDENT_DEFAULT_THEME } from '../common/modalTheme';
 import { SECTION_ORDER, type SearchSection, type PulseTone } from '../../utils/searchSections';
 
@@ -100,6 +101,27 @@ function TcIssuedChip({ records }: { records: TCRecord[] }) {
       TC Issued
       {main.tcNumber && <span className="font-medium">· {main.tcNumber}</span>}
       {dups > 0 && <span className="font-medium opacity-70">+{dups} dup</span>}
+    </span>
+  );
+}
+
+/** Header chip: every ANS semester tag across the student's enrollment docs, e.g. "ANS · S1, S3". */
+function AnsChip({ records }: { records: Student[] }) {
+  const marks = records
+    .flatMap((r) => ansMarksOf(r).map((m) => ({ ...m, academicYear: r.academicYear })))
+    .sort((a, b) => a.semester - b.semester);
+  if (!marks.length) return null;
+  const title = [
+    'ANS — not qualified for the semester exam (attendance not satisfactory)',
+    ...marks.map((m) => `Sem ${m.semester} (${m.academicYear}) · marked ${formatAnsDate(m.markedAt)}${m.remark ? ` · ${m.remark}` : ''}`),
+  ].join('\n');
+  return (
+    <span
+      title={title}
+      className="shrink-0 inline-flex items-center h-6 rounded-full border px-2 text-[10.5px] font-semibold leading-none whitespace-nowrap cursor-default"
+      style={pill(ANS_HEX)}
+    >
+      ANS · {marks.map((m) => `S${m.semester}`).join(', ')}
     </span>
   );
 }
@@ -340,6 +362,15 @@ function EnrollmentRow({
           >
             <span className="w-[5px] h-[5px] rounded-full" style={{ background: V.acc }} />
             CURRENT
+          </span>
+        )}
+        {hasAns(s) && (
+          <span
+            title={ansTooltip(s)}
+            className="ml-2 inline-flex items-center h-[22px] rounded-full border px-2 align-middle text-[10px] font-semibold leading-none"
+            style={pill(ANS_HEX)}
+          >
+            {ansShortLabel(s)}
           </span>
         )}
         {/* Reg no shown per row only when it differs from the profile chip (e.g. re-registered). */}
@@ -719,6 +750,7 @@ export function SearchResults({
                 />
                 {hint && <MatchHintChip hint={hint} />}
                 {tcRecs.length > 0 && <TcIssuedChip records={tcRecs} />}
+                <AnsChip records={group.records} />
                 {group.section === 'CANCELLED' && group.discontinued && (
                   <span
                     title="Confirmed student who later left"

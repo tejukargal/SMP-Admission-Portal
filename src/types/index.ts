@@ -57,6 +57,18 @@ export interface AnsLetterRecord {
   statusUpdatedAt?: string;  // ISO, set whenever status changes
 }
 
+/** Semester a student was declared ANS (Attendance Not Satisfactory — not qualified for that exam). */
+export type AnsSemester = 1 | 2 | 3 | 4 | 5 | 6;
+
+/** One ANS semester tag — stored in the enrollment doc's ansMarks array (that year's semesters only). */
+export interface AnsMark {
+  semester: AnsSemester;
+  markedAt: string;        // ISO timestamp
+  markedBy: string;        // uid
+  markedByName?: string;   // email, for lists / exports
+  remark?: string;
+}
+
 /** One print of the Kannada Seat Cancellation request letter — appended to seatCancelLetterHistory. */
 export interface SeatCancelLetterRecord {
   id: string;
@@ -128,16 +140,18 @@ export interface Student {
   discontinuedDate?: string;
   discontinuedReason?: string;
   ansHistory?: AnsLetterRecord[];
+  // ANS semester tags (tracking only — never changes confirmed counts). Set via ansLetterService.
+  ansMarks?: AnsMark[];
   seatCancelLetterHistory?: SeatCancelLetterRecord[];
   createdAt: string;
   updatedAt: string;
 }
 
-// previousRegNumber, allottedCategory, notAdmittedStatusTag, transferOut*, and discontinued* are intentionally
+// previousRegNumber, allottedCategory, notAdmittedStatusTag, transferOut*, discontinued* and ansMarks are intentionally
 // excluded — they are set via their own dedicated service calls (not through the enrollment
 // form), so normal edits must never accidentally clear them. transferredIn/transferInPolytechnic
 // stay in the form — captured via the enrollment form's "Transferred In" checkbox + polytechnic name field.
-export type StudentFormData = Omit<Student, 'id' | 'createdAt' | 'updatedAt' | 'previousRegNumber' | 'allottedCategory' | 'notAdmittedStatusTag' | 'transferOut' | 'transferOutDate' | 'transferOutPolytechnic' | 'discontinued' | 'discontinuedDate' | 'discontinuedReason'>;
+export type StudentFormData = Omit<Student, 'id' | 'createdAt' | 'updatedAt' | 'previousRegNumber' | 'allottedCategory' | 'notAdmittedStatusTag' | 'transferOut' | 'transferOutDate' | 'transferOutPolytechnic' | 'discontinued' | 'discontinuedDate' | 'discontinuedReason' | 'ansMarks'>;
 
 // ─── Fee types ────────────────────────────────────────────────────────────────
 

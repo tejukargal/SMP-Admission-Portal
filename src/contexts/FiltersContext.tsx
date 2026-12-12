@@ -26,6 +26,12 @@ interface StudentsFilters {
   categoryFilter: Category[];
   admTypeFilter: AdmType[];
   admCatFilter: AdmCat[];
+  /** ANS chip: only students with any ANS semester tag. */
+  ansOnly: boolean;
+  /** ANS semesters ('1'..'6'), OR-ed; non-empty implies ANS-only. */
+  ansSemFilter: string[];
+  /** TC chip: only students with a Transfer Certificate issued. */
+  tcOnly: boolean;
   admStatusFilter: string;
   visibleCount: number;
 }
@@ -75,6 +81,9 @@ const defaultStudents: StudentsFilters = {
   categoryFilter: [],
   admTypeFilter: [],
   admCatFilter: [],
+  ansOnly: false,
+  ansSemFilter: [],
+  tcOnly: false,
   admStatusFilter: '',
   visibleCount: PAGE_SIZE,
 };
