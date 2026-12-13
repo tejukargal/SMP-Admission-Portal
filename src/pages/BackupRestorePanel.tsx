@@ -6,6 +6,7 @@ import {
 } from '../services/backupService';
 import { Button } from '../components/common/Button';
 import { ProgressBar } from './BackupExportPanel';
+import { secretInputProps } from '../utils/secretInput';
 
 function formatDate(iso: string): string {
   try {
@@ -231,7 +232,7 @@ export function BackupRestorePanel() {
               <div>
                 <label className="block text-xs font-medium text-gray-600 mb-1.5">Enter passkey to restore</label>
                 <input
-                  type="password"
+                  {...secretInputProps('restore-passkey')}
                   value={passkey}
                   onChange={(e) => { setPasskey(e.target.value); setPasskeyError(''); }}
                   onKeyDown={(e) => { if (e.key === 'Enter') openConfirm(); }}

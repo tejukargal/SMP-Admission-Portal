@@ -4,6 +4,7 @@ import { Input } from './Input';
 import { Select } from './Select';
 import { updateStudentFields, getOtherYearRecords } from '../../services/studentService';
 import { saveTcEditRecord } from '../../services/tcService';
+import { secretInputProps } from '../../utils/secretInput';
 
 const PASSKEY = 'annismp';
 
@@ -152,7 +153,7 @@ export function ExtraDetailsEditModal({ student, onClose, onSaved }: Props) {
           <form onSubmit={handlePasskeySubmit} className="px-5 py-5 flex flex-col gap-3">
             <p className="text-xs text-gray-400">Enter the passkey to edit these details.</p>
             <input
-              type="password"
+              {...secretInputProps('extra-details-passkey')}
               autoFocus
               placeholder="Passkey"
               value={passInput}

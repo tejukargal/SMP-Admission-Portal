@@ -1218,7 +1218,7 @@ function AnsSemesterBlock({ student }: { student: Student }) {
 
 function AnsHistoryTab({ student, records, loading }: { student: Student; records: AnsLetterRecord[]; loading: boolean }) {
   const theme = useModalTheme(STUDENT_DEFAULT_THEME);
-  const [previewing, setPreviewing] = useState(false);
+  const [previewing, setPreviewing] = useState<AnsLetterRecord | null>(null);
 
   if (loading) return <CardSkeleton cells={3} />;
 
@@ -1245,10 +1245,6 @@ function AnsHistoryTab({ student, records, loading }: { student: Student; record
         <SummaryPill color={records.length > 1 ? AMBER : ANS_TINT}>
           {records.length} ANS letter{records.length > 1 ? 's' : ''} issued
         </SummaryPill>
-        <PillBtn color={ANS_TINT} onClick={() => setPreviewing(true)}>
-          {Ico.eye}
-          Preview Letter
-        </PillBtn>
       </div>
 
       {/* Record cards */}
@@ -1265,6 +1261,12 @@ function AnsHistoryTab({ student, records, loading }: { student: Student; record
             </>
           }
           meta={new Date(r.issuedAt).toLocaleTimeString('en-IN', { hour: '2-digit', minute: '2-digit' })}
+          actions={
+            <PillBtn color={ANS_TINT} onClick={() => setPreviewing(r)} title="Preview or reprint this letter, dated as issued">
+              {Ico.eye}
+              Preview / Reprint
+            </PillBtn>
+          }
         >
           <dl className="grid grid-cols-2 sm:grid-cols-4 gap-x-5 gap-y-3">
             <Field label="Course">
@@ -1282,7 +1284,7 @@ function AnsHistoryTab({ student, records, loading }: { student: Student; record
       ))}
 
       {previewing && (
-        <AnsLetterPreviewModal student={student} onClose={() => setPreviewing(false)} readOnly />
+        <AnsLetterPreviewModal student={student} record={previewing} onClose={() => setPreviewing(null)} readOnly />
       )}
     </div>
     </>

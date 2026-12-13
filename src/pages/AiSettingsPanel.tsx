@@ -7,6 +7,7 @@ import {
 import { optimizeStoredImages, type OptimizeStoredImagesResult } from '../services/imageOptimizationService';
 import { Select } from '../components/common/Select';
 import { Button } from '../components/common/Button';
+import { secretInputProps } from '../utils/secretInput';
 
 /** Settings › Student App › AI Settings: which provider draws the AI images,
  *  its API keys, the Gemini text model behind the Daily Briefing, and the
@@ -177,7 +178,7 @@ export function AiSettingsPanel() {
                 Gemini API Key
               </label>
               <input
-                type="password"
+                {...secretInputProps('gemini-api-key')}
                 value={aiGeminiKey}
                 onChange={(e: ChangeEvent<HTMLInputElement>) => { setAiGeminiKey(e.target.value); setAiSaveMsg(''); setAiSaveError(''); }}
                 placeholder="Paste your Gemini API key"
@@ -189,7 +190,7 @@ export function AiSettingsPanel() {
                 OpenAI API Key
               </label>
               <input
-                type="password"
+                {...secretInputProps('openai-api-key')}
                 value={aiOpenaiKey}
                 onChange={(e: ChangeEvent<HTMLInputElement>) => { setAiOpenaiKey(e.target.value); setAiSaveMsg(''); setAiSaveError(''); }}
                 placeholder="Paste your OpenAI API key"
@@ -201,7 +202,7 @@ export function AiSettingsPanel() {
                 Replicate API Key
               </label>
               <input
-                type="password"
+                {...secretInputProps('replicate-api-key')}
                 value={aiReplicateKey}
                 onChange={(e: ChangeEvent<HTMLInputElement>) => { setAiReplicateKey(e.target.value); setAiSaveMsg(''); setAiSaveError(''); }}
                 placeholder="Paste your Replicate API key"
@@ -213,7 +214,7 @@ export function AiSettingsPanel() {
                 BudgetPixel API Key
               </label>
               <input
-                type="password"
+                {...secretInputProps('budgetpixel-api-key')}
                 value={aiBudgetpixelKey}
                 onChange={(e: ChangeEvent<HTMLInputElement>) => { setAiBudgetpixelKey(e.target.value); setAiSaveMsg(''); setAiSaveError(''); }}
                 placeholder="Paste your BudgetPixel API key"
@@ -225,7 +226,7 @@ export function AiSettingsPanel() {
                 Anthropic API Key
               </label>
               <input
-                type="password"
+                {...secretInputProps('anthropic-api-key')}
                 value={aiAnthropicKey}
                 onChange={(e: ChangeEvent<HTMLInputElement>) => { setAiAnthropicKey(e.target.value); setAiSaveMsg(''); setAiSaveError(''); }}
                 placeholder="Paste your Anthropic API key"

@@ -1,6 +1,7 @@
 import { useEffect, useState, type FormEvent } from 'react';
 import { CERT_EDIT_PASSKEY } from '../../config/constants';
 import { FIELD, WINE, WINE_BAND, WINE_HAIR, WINE_INK } from '../common/examCertFormKit';
+import { secretInputProps } from '../../utils/secretInput';
 
 // Shared bits of the Exam Duty Certificates page (Attendance and
 // Setting & Conducting tabs).
@@ -78,7 +79,7 @@ export function PasskeyPrompt({ onUnlock, onCancel }: { onUnlock: () => void; on
         <div className="px-5 py-4 space-y-2">
           <p className="text-[12.5px] text-[#5E5662]">Enter the passkey to edit issued certificates.</p>
           <input
-            type="password"
+            {...secretInputProps('cert-edit-passkey')}
             autoFocus
             className={FIELD}
             placeholder="Passkey"

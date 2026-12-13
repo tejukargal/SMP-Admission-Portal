@@ -34,6 +34,7 @@ import { exportTransferStudentsPdf } from '../utils/transferStudentsPdf';
 import { updateStudentNotAdmittedStatus, updateStudentTransferOut } from '../services/studentService';
 import { ACADEMIC_YEARS, CATEGORY_GROUPS, CATEGORY_GROUP_LABELS } from '../types';
 import type { Student, Course, Year, Gender, Category, AdmType, AdmCat, AcademicYear, CategoryGroup, NotAdmittedStatusTag } from '../types';
+import { secretInputProps } from '../utils/secretInput';
 
 const PAGE_SIZE = 100;
 
@@ -2790,13 +2791,12 @@ export function StudentReports() {
               <div>
                 <label className={`block mb-1 ${FIELD_LABEL}`}>Passkey</label>
                 <input
-                  type="password"
+                  {...secretInputProps('pc-clear-passkey')}
                   value={pcClearPasskey}
                   onChange={(e) => { setPcClearPasskey(e.target.value); setPcClearPasskeyError(''); }}
                   onKeyDown={(e) => { if (e.key === 'Enter') { void handlePcClearFromModal(); } }}
                   placeholder="Enter passkey"
                   autoFocus
-                  autoComplete="new-password"
                   className={`${PASSKEY_INPUT} ${pcClearPasskeyError ? 'border-[#E11D48]/60' : 'border-[#DCDDFB]'}`}
                 />
                 {pcClearPasskeyError && (
@@ -2857,13 +2857,12 @@ export function StudentReports() {
               <div>
                 <label className={`block mb-1 ${FIELD_LABEL}`}>Passkey</label>
                 <input
-                  type="password"
+                  {...secretInputProps('tc-clear-passkey')}
                   value={tcClearPasskey}
                   onChange={(e) => { setTcClearPasskey(e.target.value); setTcClearPasskeyError(''); }}
                   onKeyDown={(e) => { if (e.key === 'Enter') { void handleTcClearFromModal(); } }}
                   placeholder="Enter passkey"
                   autoFocus
-                  autoComplete="new-password"
                   className={`${PASSKEY_INPUT} ${tcClearPasskeyError ? 'border-[#E11D48]/60' : 'border-[#DCDDFB]'}`}
                 />
                 {tcClearPasskeyError && (

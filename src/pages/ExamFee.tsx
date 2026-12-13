@@ -7,6 +7,7 @@ import { exportExamFeePdf } from '../utils/examFeePdf';
 import { exportFeeStatsPdf } from '../utils/feeStatsPdf';
 import type { Student, Course, Year, Gender, AcademicYear, AdmType, AdmCat, Category } from '../types';
 import { ANS_HEX, ansSemesters, hasAns } from '../utils/ansSemester';
+import { secretInputProps } from '../utils/secretInput';
 
 const COURSES: Course[] = ['CE', 'ME', 'EC', 'CS', 'EE'];
 const YEARS: Year[] = ['1ST YEAR', '2ND YEAR', '3RD YEAR'];
@@ -49,7 +50,7 @@ function PasskeyGate({ onUnlock }: { onUnlock: () => void }) {
         <p className="text-xs text-gray-400 mb-5">Enter the passkey to continue.</p>
         <form onSubmit={handleSubmit} className="flex flex-col gap-3">
           <input
-            type="password"
+            {...secretInputProps('exam-fee-passkey')}
             autoFocus
             placeholder="Passkey"
             value={input}

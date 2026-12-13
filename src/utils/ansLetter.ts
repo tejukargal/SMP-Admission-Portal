@@ -29,8 +29,13 @@ function esc(s: string): string {
     .replace(/"/g, '&quot;');
 }
 
-export function buildAnsLetterHTML(student: Student): string {
-  const today = formatDate(new Date());
+/**
+ * Builds the ANS letter. `issuedAt` (ISO) dates the letter as it was issued —
+ * pass it when viewing / reprinting a past letter; omitted means today.
+ */
+export function buildAnsLetterHTML(student: Student, issuedAt?: string): string {
+  const issued = issuedAt ? new Date(issuedAt) : null;
+  const today = formatDate(issued && !isNaN(issued.getTime()) ? issued : new Date());
   const courseFull = COURSE_NAMES[student.course] ?? student.course;
   const yearLabel = YEAR_LABELS[student.year] ?? student.year;
   const address = esc((student.address ?? '').trim());
@@ -256,8 +261,8 @@ export function buildAnsLetterHTML(student: Student): string {
 </html>`;
 }
 
-export function generateAnsLetter(student: Student): void {
-  const base = buildAnsLetterHTML(student);
+export function generateAnsLetter(student: Student, issuedAt?: string): void {
+  const base = buildAnsLetterHTML(student, issuedAt);
   const html = base.replace('</body>', `<script>
     window.onload = function () {
       window.print();

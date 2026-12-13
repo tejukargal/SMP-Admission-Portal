@@ -7,6 +7,7 @@ import { resetDocumentsByStudentIds } from '../services/studentDocumentService';
 import { RESET_PASSKEY } from '../config/constants';
 import { Button } from '../components/common/Button';
 import type { AcademicYear } from '../types';
+import { secretInputProps } from '../utils/secretInput';
 
 export function GeneralDangerZonePanel() {
   const { settings, loading } = useSettings();
@@ -380,7 +381,7 @@ export function GeneralDangerZonePanel() {
 
             <label className="text-sm font-medium text-gray-700 block mb-1">Passkey</label>
             <input
-              type="password"
+              {...secretInputProps('reset-students-passkey')}
               value={passkey}
               onChange={(e: ChangeEvent<HTMLInputElement>) => {
                 setPasskey(e.target.value);
@@ -429,7 +430,7 @@ export function GeneralDangerZonePanel() {
 
             <label className="text-sm font-medium text-gray-700 block mb-1">Passkey</label>
             <input
-              type="password"
+              {...secretInputProps('reset-fees-passkey')}
               value={feePasskey}
               onChange={(e: ChangeEvent<HTMLInputElement>) => {
                 setFeePasskey(e.target.value);
@@ -479,7 +480,7 @@ export function GeneralDangerZonePanel() {
 
             <label className="text-sm font-medium text-gray-700 block mb-1">Passkey</label>
             <input
-              type="password"
+              {...secretInputProps('reset-doc-status-passkey')}
               value={docsPasskey}
               onChange={(e: ChangeEvent<HTMLInputElement>) => {
                 setDocsPasskey(e.target.value);
@@ -528,7 +529,7 @@ export function GeneralDangerZonePanel() {
 
             <label className="text-sm font-medium text-gray-700 block mb-1">Passkey</label>
             <input
-              type="password"
+              {...secretInputProps('reset-fee-structure-passkey')}
               value={feeStructurePasskey}
               onChange={(e: ChangeEvent<HTMLInputElement>) => {
                 setFeeStructurePasskey(e.target.value);
@@ -576,7 +577,7 @@ export function GeneralDangerZonePanel() {
 
             <label className="text-sm font-medium text-gray-700 block mb-1">Passkey</label>
             <input
-              type="password"
+              {...secretInputProps('full-reset-passkey')}
               value={fullPasskey}
               onChange={(e: ChangeEvent<HTMLInputElement>) => {
                 setFullPasskey(e.target.value);

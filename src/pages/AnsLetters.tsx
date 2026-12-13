@@ -13,6 +13,7 @@ import { Input } from '../components/common/Input';
 import { FilterDropdown } from '../components/common/FilterDropdown';
 import { ACADEMIC_YEARS } from '../types';
 import type { AnsLetterStatus, AnsSemester, Course, Student, Year } from '../types';
+import { secretInputProps } from '../utils/secretInput';
 
 const DELETE_PASSKEY = 'lekhana@2015';
 
@@ -769,7 +770,7 @@ export function AnsLetters() {
               {fmtDate(deleteTarget.issuedAt)}? This only clears the record — it does not undo the printed letter. This cannot be undone.
             </p>
             <Input
-              type="password"
+              {...secretInputProps('ans-delete-passkey')}
               label="Enter passkey to confirm"
               value={deletePasskey}
               onChange={(e) => { setDeletePasskey(e.target.value); setDeleteError(''); }}

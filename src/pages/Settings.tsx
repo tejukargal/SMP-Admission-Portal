@@ -17,6 +17,7 @@ const FeeStructurePanel = lazy(() => import('./FeeStructurePanel').then((m) => (
 const ExamFee = lazy(() => import('./ExamFee').then((m) => ({ default: m.ExamFee })));
 const DtekNewsPanel = lazy(() => import('./DtekNewsPanel').then((m) => ({ default: m.DtekNewsPanel })));
 import type { AcademicYear, StaffUser } from '../types';
+import { secretInputProps } from '../utils/secretInput';
 
 type Tab = 'general' | 'fee-structure' | 'exam-fee' | 'import' | 'staff' | 'messaging' | 'student-app' | 'dtek-news' | 'backup';
 
@@ -376,7 +377,7 @@ export function Settings() {
                       <div>
                         <FieldLabel>Fast2SMS API Key</FieldLabel>
                         <input
-                          type="password"
+                          {...secretInputProps('fast2sms-api-key')}
                           value={msgApiKey}
                           onChange={(e: ChangeEvent<HTMLInputElement>) => { setMsgApiKey(e.target.value); setMsgSaveMsg(''); setMsgSaveError(''); }}
                           placeholder="Paste your Fast2SMS API key"
@@ -441,6 +442,8 @@ export function Settings() {
                         <FieldLabel>Email</FieldLabel>
                         <input
                           type="email"
+                          name="new-staff-email"
+                          autoComplete="off"
                           value={newStaffEmail}
                           onChange={(e: ChangeEvent<HTMLInputElement>) => { setNewStaffEmail(e.target.value); setStaffCreateError(''); setStaffCreateMsg(''); }}
                           placeholder="staff@example.com"
@@ -450,7 +453,7 @@ export function Settings() {
                       <div>
                         <FieldLabel>Password</FieldLabel>
                         <input
-                          type="password"
+                          {...secretInputProps('new-staff-password')}
                           value={newStaffPassword}
                           onChange={(e: ChangeEvent<HTMLInputElement>) => { setNewStaffPassword(e.target.value); setStaffCreateError(''); setStaffCreateMsg(''); }}
                           placeholder="Min 6 characters"

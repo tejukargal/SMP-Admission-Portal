@@ -1,18 +1,14 @@
 import { useState } from 'react';
-import type { CSSProperties } from 'react';
 import { useAuth } from '../../contexts/AuthContext';
 import { markAnsSemester, clearAnsSemester } from '../../services/ansLetterService';
 import { ANS_HEX, ANS_PASSCODE, formatAnsDate, semLabel, semestersForYear } from '../../utils/ansSemester';
 import type { AnsSemester, Student } from '../../types';
+import { secretInputProps } from '../../utils/secretInput';
 
 const INK = '#7C2D12';
 const HAIRLINE = '#F3D3C2';
 const FIELD =
   'w-full rounded-xl border border-[#C2410C]/30 bg-[#FFF8F4] px-3 py-2 text-[13px] font-medium text-[#262B35] placeholder:text-[#8A93A3] placeholder:font-normal focus:outline-none focus:bg-white focus:border-[#C2410C] focus:ring-2 focus:ring-[#C2410C]/20 transition-all';
-
-/** True when the browser can mask a plain text field (Chrome, Edge, Safari, recent Firefox). */
-const MASK_VIA_CSS =
-  typeof CSS !== 'undefined' && typeof CSS.supports === 'function' && CSS.supports('-webkit-text-security', 'disc');
 
 /**
  * Mark / clear the ANS tag (not qualified for that semester's exam) on one enrollment doc.
@@ -144,22 +140,10 @@ export function MarkAnsModal({ student, defaultSemester, onClose, onSaved }: {
 
               <label className="block">
                 <span className="block text-[10px] font-medium uppercase tracking-[0.6px] text-[#8A93A3] mb-1.5">Pass code</span>
-                {/* Not type="password": browsers treat any password field as a login
-                    form and auto-fill the site's saved login password into it. A text
-                    field masked with -webkit-text-security looks the same but is never
-                    touched by the password manager (falls back to a "new-password"
-                    field on browsers without that CSS property). */}
+                {/* Masked text field, not type="password", so the browser never
+                    auto-fills the saved login password here (see secretInput.ts). */}
                 <input
-                  type={MASK_VIA_CSS ? 'text' : 'password'}
-                  name="ans-pass-code"
-                  autoComplete={MASK_VIA_CSS ? 'off' : 'new-password'}
-                  autoCorrect="off"
-                  autoCapitalize="off"
-                  spellCheck={false}
-                  data-lpignore="true"
-                  data-1p-ignore="true"
-                  data-form-type="other"
-                  style={MASK_VIA_CSS ? ({ WebkitTextSecurity: 'disc' } as CSSProperties) : undefined}
+                  {...secretInputProps('ans-pass-code')}
                   value={code}
                   onChange={(e) => { setCode(e.target.value); setError(''); }}
                   onKeyDown={(e) => { if (e.key === 'Enter' && code) void run('mark'); }}

@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react';
-import type { Student } from '../../types';
+import type { AnsLetterRecord, Student } from '../../types';
 import { buildAnsLetterHTML, generateAnsLetter } from '../../utils/ansLetter';
 import { saveAnsLetterRecord } from '../../services/ansLetterService';
 import { useAuth } from '../../contexts/AuthContext';
@@ -9,16 +9,23 @@ interface Props {
   onClose: () => void;
   /** View an already-issued letter for reference — reprinting won't add another ansHistory entry. */
   readOnly?: boolean;
+  /** The issued letter being viewed — dates the letter with its issue date instead of today. */
+  record?: AnsLetterRecord;
 }
 
-export function AnsLetterPreviewModal({ student, onClose, readOnly = false }: Props) {
+function fmtIssued(iso: string): string {
+  const d = new Date(iso);
+  return isNaN(d.getTime()) ? '' : d.toLocaleDateString('en-GB', { day: '2-digit', month: '2-digit', year: 'numeric' });
+}
+
+export function AnsLetterPreviewModal({ student, onClose, readOnly = false, record }: Props) {
   const { user } = useAuth();
   const [previewHtml, setPreviewHtml] = useState('');
 
   useEffect(() => {
-    setPreviewHtml(buildAnsLetterHTML(student));
+    setPreviewHtml(buildAnsLetterHTML(student, record?.issuedAt));
   // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [student.id]);
+  }, [student.id, record?.id]);
 
   useEffect(() => {
     function onKey(e: KeyboardEvent) { if (e.key === 'Escape') onClose(); }
@@ -27,7 +34,7 @@ export function AnsLetterPreviewModal({ student, onClose, readOnly = false }: Pr
   }, [onClose]);
 
   function handlePrint() {
-    generateAnsLetter(student);
+    generateAnsLetter(student, record?.issuedAt);
     if (user && !readOnly) {
       void saveAnsLetterRecord(student.id, {
         studentId: student.id,
@@ -72,6 +79,11 @@ export function AnsLetterPreviewModal({ student, onClose, readOnly = false }: Pr
             <span className="inline-flex items-center gap-1 rounded-full text-[10px] font-semibold px-2.5 py-0.5 bg-white/20 text-white border border-white/40 truncate max-w-xs">
               {student.studentNameSSLC}
             </span>
+            {record && fmtIssued(record.issuedAt) && (
+              <span className="inline-flex items-center rounded-full text-[10px] font-semibold px-2.5 py-0.5 bg-white/20 text-white border border-white/40 shrink-0">
+                Issued {fmtIssued(record.issuedAt)}
+              </span>
+            )}
           </div>
           <button
             onClick={onClose}
@@ -90,7 +102,7 @@ export function AnsLetterPreviewModal({ student, onClose, readOnly = false }: Pr
           </svg>
           <span className="text-xs font-medium text-[#9A5B00]">
             {readOnly
-              ? 'Reference copy built from the student\'s current details — reprinting will not add another record to the history.'
+              ? `Reference copy${record && fmtIssued(record.issuedAt) ? ` dated ${fmtIssued(record.issuedAt)} (as issued)` : ''}, built from the student's current details — reprinting will not add another record to the history.`
               : 'Prints on a single A4 sheet — Intimation Letter with tear-off mailing section.'}
           </span>
         </div>

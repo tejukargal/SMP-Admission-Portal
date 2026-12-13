@@ -4,6 +4,7 @@ import { getStudentsByAcademicYear, deleteStudent } from '../services/studentSer
 import { RESET_PASSKEY } from '../config/constants';
 import { Button } from '../components/common/Button';
 import type { AcademicYear, Student } from '../types';
+import { secretInputProps } from '../utils/secretInput';
 
 export function GeneralDeleteStudentPanel() {
   const { settings } = useSettings();
@@ -147,7 +148,7 @@ export function GeneralDeleteStudentPanel() {
 
             <label className="text-sm font-medium text-gray-700 block mb-1">Passkey</label>
             <input
-              type="password"
+              {...secretInputProps('delete-student-passkey')}
               value={delStudentPasskey}
               onChange={(e: ChangeEvent<HTMLInputElement>) => {
                 setDelStudentPasskey(e.target.value);
